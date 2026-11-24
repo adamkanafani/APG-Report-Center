@@ -106,7 +106,12 @@ function otherPartName(text: string, model = ""): string {
     // "... PO# 4500564118", "... EQ TBD", "(10 HOLE)") aren't the part: they'd split one product into many.
     .filter((w) => w && !/\d/.test(w) && !STOP_WORDS.test(w.replace(/[.#,]+$/, "")))
     .map((w) => w.replace(/s$/, ""))
-    .join(" ");
+    // A lone letter is a set / unit tag ("FLOW SLEEVES (QTY 10) SET H"), not the part.
+    .filter((w) => w.length > 1)
+    .join(" ")
+    // "COMB CAPS" is a combustion cap; crossfire tubes come "& RETAINERS" or not -- one report.
+    .replace(/\bcomb\b/, "combustion")
+    .replace(/(crossfire tube)( and)?( retainer)/, "$1");
 }
 
 /** "F7EA" / "7EA" → "F7EA", "6B" → "F6B", "W501D5A" / "501D5" / "D5A" → "501D5", "W501F" → "501F",
@@ -289,6 +294,18 @@ export async function findPriorReport(jobRoot: string, metadata: JobMetadata, ki
     );
   }
 
+  // A PSM / DLN / MNQC part with no earlier report of its own drafts from the standard part's last
+  // report next (combustion: "DOW FREEPORT F7EA PSM CROSSFIRE TUBES", Job 20265).
+  const base = key.kind.startsWith("part:") ? key.kind.replace(/\b(psm|dln\d?|mnqc|nexgen)\s+/g, "") : key.kind;
+  if (base !== key.kind) {
+    toCheck.push(
+      ...others
+        .filter((j) => j.key && j.key.kind === base && sameProduct({ ...j.key, kind: key.kind }, key))
+        .sort(byPreference)
+        .slice(0, 25)
+    );
+  }
+
   for (const c of toCheck) {
     const dir = path.join(c.folder, REPORT_DIRS[kind]);
     const names = await fs.readdir(toLongPath(dir)).catch(() => [] as string[]);
@@ -300,7 +317,7 @@ export async function findPriorReport(jobRoot: string, metadata: JobMetadata, ki
     const deck = built
       ? path.basename(built)
       : names
-          .filter((n) => /\.pptx$/i.test(n) && REPORT_NAME[kind].test(n) && !/^~\$|^copy of|[\s_-]fs\.pptx$|- copy/i.test(n))
+          .filter((n) => /\.pptx$/i.test(n) && REPORT_NAME[kind].test(n) && !/^~\$|^copy of|[\s_-]fs\.pptx$|- copy|\btempl/i.test(n))
           .sort((a, b) => deckRank(a) - deckRank(b) || a.length - b.length)[0];
     // MHI vs Siemens 501F: the candidate is MHI when its folder or its report says so.
     if (deck && key.family.startsWith("MHI") !== (/\bmhi\b/i.test(c.name) || /\bmhi\b/i.test(deck))) continue;
@@ -319,7 +336,7 @@ export async function findOwnReport(jobRoot: string, jobNumber: string, kind: "i
   const built = await builtReport(dir, names, kind);
   if (built) return { jobNumber, jobFolderName: path.basename(jobRoot), file: built };
   const deck = names
-    .filter((n) => /\.pptx$/i.test(n) && REPORT_NAME[kind].test(n) && !/^~\$|^copy of|[\s_-]fs\.pptx$|- copy/i.test(n))
+    .filter((n) => /\.pptx$/i.test(n) && REPORT_NAME[kind].test(n) && !/^~\$|^copy of|[\s_-]fs\.pptx$|- copy|\btempl/i.test(n))
     .sort((a, b) => deckRank(a) - deckRank(b) || a.length - b.length)[0];
   return deck ? { jobNumber, jobFolderName: path.basename(jobRoot), file: path.join(dir, deck) } : null;
 }
@@ -491,7 +508,7 @@ function dividerTitles(slides: DeckSlide[]): string[] {
   return slides
     .filter((s) => !s.hidden && s.pictures === 0 && s.shapes.length === 1 && s.text.length > 0 && s.text.length <= 60)
     .map((s) => s.text)
-    .filter((t) => !/(incoming|repair)\s*report$|engineering summary|recommendation|repair summary/i.test(t));
+    .filter((t) => !/(incoming|repair)\s*report$|engineering summary|recommendation|repairs? recommended|repairs? (summary|sum+ar+y|completed|performed)/i.test(t));
 }
 
 /** Adan's Calpine decks carry two Repair Recommendations slides -- the full list, then the shorter
@@ -524,9 +541,12 @@ export async function readPriorDraft(prior: PriorReport): Promise<PriorDraft> {
 // How a deck titles its summary and recommendations slides: most tech reps write "Engineering
 // Summary" / "Repair Recommendations"; Jon Slater's stator decks (16963, 19719) split the summary
 // over "I&A Summary", "I&A FPI & Visual Inspection Summary" and "I&A Dimensional Inspection
-// Summary", and title the list "Engineering Recommended Repairs".
+// Summary", and title the list "Engineering Recommended Repairs". The combustion decks (Farrell --
+// transition pieces, liners, caps, baskets...) title the list "Repairs Recommended" and the Final
+// report's summary "Repairs Completed" (sometimes "Repair Sumarry").
 const SUMMARY_TITLE = /engineering\s*summary|^i\s*&\s*a\b.*summary/i;
-const RECOMMENDATIONS_TITLE = /repair\s*recommendation|recommended\s*repairs/i;
+const RECOMMENDATIONS_TITLE = /repair\s*recommendation|recommended\s*repairs|repairs?\s*recommended/i;
+const REPAIR_SUMMARY_TITLE = /repairs?\s*(summary|sum+ar+y|completed|performed)/i;
 
 async function readPriorDraftNow(prior: PriorReport): Promise<PriorDraft> {
   // A report this app built: everything is in its record, word for word.
@@ -544,7 +564,7 @@ async function readPriorDraftNow(prior: PriorReport): Promise<PriorDraft> {
     engineeringSummary: sectionMarkup(slides, SUMMARY_TITLE),
     repairRecommendations: recs.standard,
     repairRecommendationsCompact: recs.compact,
-    repairSummary: sectionMarkup(slides, /repair\s*summary/i),
+    repairSummary: sectionMarkup(slides, REPAIR_SUMMARY_TITLE),
     coverFields: coverFields(slides),
     coverLabels: coverLabels(slides),
     dividers: dividerTitles(slides),

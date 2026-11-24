@@ -5,7 +5,7 @@ then the report builder:
 
 | Line of business | Builders |
 |---|---|
-| Repair | Vanes & Nozzles (nozzles, vanes, compressor diaphragms, blade rings, ISOs, air seals, support rings); Buckets & Blades |
+| Repair | Turbine & Compressor: Vanes & Nozzles (nozzles, vanes, compressor diaphragms, blade rings, ISOs, air seals, support rings); Buckets & Blades. Combustion: transition pieces, liners, caps, flow sleeves, bullhorn brackets, crossfire tubes, baskets & flame tubes (same builder as Vanes & Nozzles) |
 | Inspection | ATS Borescope Report Builder; ATS Report Reviewer |
 | Field Service | Coming soon |
 | Generator | Coming soon |

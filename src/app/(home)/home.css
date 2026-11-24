@@ -329,3 +329,19 @@
     animation: none;
   }
 }
+
+/* Headings over a line's groups of buttons (Repair: Turbine & Compressor, Combustion). */
+.home .lob-group + .lob-group {
+  margin-top: 22px;
+}
+.home .lob-group-title {
+  position: relative;
+  z-index: 1;
+  margin: 0 0 10px;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  opacity: 0.9;
+}

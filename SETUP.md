@@ -73,7 +73,7 @@ Two things will happen:
 
 Pick your line of business, then your report builder:
 
-- **Repair** → Vanes & Nozzles, or Buckets & Blades
+- **Repair** → pick the part: turbine & compressor parts (nozzles, vanes, buckets, blades, ...) or combustion parts (transition pieces, liners, caps, flow sleeves, ...)
 - **Inspection** → ATS Borescope Report Builder, or ATS Report Reviewer
 
 Then pick your job folder like normal and work through the report.

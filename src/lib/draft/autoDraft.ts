@@ -181,7 +181,7 @@ export function engineeringSummaryDraft(scan: JobScanResult, prior: PriorDraft |
   // A Repair Report repeats this job's own I&A findings word for word.
   if (source === "auto" && own?.engineeringSummary) return { content: own.engineeringSummary, seededFrom: ownLabel(own) };
   if (source === "auto" && prior?.engineeringSummary) {
-    return { content: adaptPriorSummary(prior.engineeringSummary, scan.measurements), seededFrom: seededLabel(prior) };
+    return { content: adaptPriorSummary(prior.engineeringSummary, scan.measurements, scan.metadata.quantity), seededFrom: seededLabel(prior) };
   }
   return { content: buildEngineeringSummaryDraft(engineeringSummaryInputs(scan)) };
 }

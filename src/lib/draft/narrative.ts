@@ -316,9 +316,24 @@ const SPELLED_COUNT = /\b(?:(?:one|two|three|four|five|six|seven|eight|nine|ten|
  * value this app could read (area, throat range, flow ranges -- see measurements.ts) swapped in;
  * every other job-specific value (counts like "Twenty six (26)", inch readings, other
  * percentages) kept but wrapped in [brackets] so the tech rep checks each one. */
-export function adaptPriorSummary(text: string, m: import("../ingest/measurements").JobMeasurements): string {
+/** The opening count ("A set of two (2) ...", "Two (2) F7FA Combustion liners were received")
+ *  swapped for this job's quantity. Several -> several only: going to or from one changes the
+ *  sentence ("was" / "were", "a set of"), so the count is bracketed for the tech rep instead. */
+function adaptOpeningCount(text: string, quantity: string | undefined): string {
+  const q = Number((quantity ?? "").match(/^\s*(\d{1,2})\b/)?.[1]);
+  return text.replace(/^(\s*(?:A set of |An? )?)([A-Za-z]+(?:-[A-Za-z]+)?) \((\d{1,3})\)/, (all, lead: string, word: string, old: string) => {
+    const was = Number(old);
+    if (!q || q === was) return all;
+    if (q < 2 || was < 2 || q > 99) return `${lead}[${word} (${old})]`;
+    const w = numberWords(q);
+    return `${lead}${/^[A-Z]/.test(word) ? capitalize(w) : w} (${q})`;
+  });
+}
+
+export function adaptPriorSummary(text: string, m: import("../ingest/measurements").JobMeasurements, quantity?: string): string {
   const filled = new Set<string>();
-  let out = text.replace(/(received on )(\d{1,2}\/\d{1,2}\/\d{2,4})/i, (_, lead, old) => `${lead}${m.receivedDate ?? `[${old}]`}`);
+  let out = adaptOpeningCount(text, quantity);
+  out = out.replace(/(received on )(\d{1,2}\/\d{1,2}\/\d{2,4})/i, (_, lead, old) => `${lead}${m.receivedDate ?? `[${old}]`}`);
   out = out.replace(/(area (?:range )?is (?:at )?)([+-]?\d+(?:\.\d+)?%)/i, (all, lead, old) => {
     if (!m.areaDeviation) return all;
     filled.add(m.areaDeviation);

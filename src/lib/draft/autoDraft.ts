@@ -13,7 +13,7 @@ import {
   buildRepairSummaryDraft,
   recommendationsToSummary,
 } from "./narrative";
-import { findOwnReport, findPriorReport, readPriorDraft, type PriorDraft, type PriorReport } from "./priorReport";
+import { findCustomerReport, findOwnReport, findPriorReport, readPriorDraft, type PriorDraft, type PriorReport } from "./priorReport";
 import { selectBestPhotos } from "./photoSelect";
 import { learnPhotoTitles, photoGroupOf } from "../pdf/photoGroups";
 
@@ -46,6 +46,32 @@ export async function priorDraftFor(scan: JobScanResult): Promise<PriorDraft | n
 async function priorRepairDeckFor(scan: JobScanResult): Promise<PriorDraft | null> {
   const prior = await lookUp(scan, "repair");
   return prior ? readPriorDraft(prior).catch(() => null) : null;
+}
+
+// The same customer's last report, looked up once per job for the server session (see
+// findCustomerReport).
+const customerLookups = new Map<string, Promise<PriorReport | null>>();
+
+async function customerDraftFor(scan: JobScanResult): Promise<PriorDraft | null> {
+  let p = customerLookups.get(scan.jobRoot);
+  if (!p) {
+    p = findCustomerReport(scan.jobRoot, scan.metadata).catch(() => null);
+    customerLookups.set(scan.jobRoot, p);
+  }
+  const report = await p;
+  return report ? readPriorDraft(report).catch(() => null) : null;
+}
+
+/** This job's turbine model in the way the last report wrote the same frame: the OEM in front
+ * ("GE F7EA" -- every combustion cover since 2019 does) and Westinghouse's W ("W501D5" for a
+ * folder's "501D5"). Only the prefix is taken; the frame itself is always this job's. */
+export function turbineModelStyled(ours: string, past: string | undefined): string {
+  const m = ours.trim();
+  const p = (past ?? "").trim();
+  if (!m || !p) return m;
+  if (/^GE\s+/i.test(p) && !/^GE\b/i.test(m) && /^(FR?[3-9]|[5-9][A-Z])/i.test(m)) return `GE ${/^\d/.test(m) ? `F${m}` : m}`;
+  if (/^W\d{3}/i.test(p) && /^(501|251)/.test(m)) return `W${m}`;
+  return m;
 }
 
 /** For a Repair Report, this job's own I&A deck (null for an I&A report, or when there isn't one) --
@@ -352,6 +378,43 @@ export async function autoDraftJob(scan: JobScanResult, template: ReportTemplate
     if (changed) jobs.push(["cover", { fields }]);
   }
 
+  // Cover: how this customer's last report named them. The folder name runs owner and plant
+  // together ("DOW PLAQUEMINE", "GPC ROBINS PLANT", "NRG TH WHARTON"); the covers say "Dow",
+  // "Georgia Power", "NRG" with the plant as the Unit -- the same way every time for that customer.
+  // And the turbine model the way the last same-product report wrote it ("GE F7EA", "W501D5").
+  const coverState = existingState.sections.cover;
+  if (!own && !coverState?.acknowledged) {
+    const fields = { ...coverState?.fields };
+    let changed = false;
+    if (!fields.customer?.trim()) {
+      const past = await customerDraftFor(scan);
+      const v = past?.coverValues ?? {};
+      const usable = (s: string | undefined): s is string => !!s?.trim() && /[a-z]/i.test(s) && !/^(tbd|n\/?a|-+)$/i.test(s.trim());
+      // Taken only when it's the same name, shortened ("Dow" for "DOW PLAQUEMINE"), or an acronym
+      // spelled out ("Georgia Power" for "GPC") -- never another name (some Calpine covers name the
+      // plant, "Channelview", as the customer).
+      const firstWord = (s: string) => s.trim().split(/[\s/]+/)[0]?.toLowerCase() ?? "";
+      const ours = scan.metadata.customer.trim();
+      const acronym = /^[A-Z]{2,5}$/.test(ours.split(/\s+/)[0] ?? "") && ours.split(/\s+/).length <= 3;
+      if (usable(v.customer) && (firstWord(v.customer) === firstWord(ours) || acronym)) {
+        fields.customer = v.customer.trim();
+        fields.detailsCustomer = (usable(v.detailsCustomer) ? v.detailsCustomer : v.customer).trim();
+        // The plant the folder name carries after the customer ("PELICAN POWER BAYOU COVE" →
+        // Unit "Bayou Cove") -- only when that's what the last cover's unit says, so another
+        // plant of the same company, or a unit number ("LAO-GT700"), never carries over.
+        const unit = v.unit?.replace(/\s+/g, " ").trim() ?? "";
+        if (!fields.unit?.trim() && !scan.metadata.unit && unit && !/\d/.test(unit) && ours.toLowerCase().includes(unit.toLowerCase())) fields.unit = unit;
+        changed = true;
+      }
+    }
+    const styled = turbineModelStyled(scan.metadata.turbineModel, prior?.coverValues?.turbineModel ?? (await customerDraftFor(scan))?.coverValues?.turbineModel);
+    if (!fields.turbineModel?.trim() && styled && styled !== scan.metadata.turbineModel) {
+      fields.turbineModel = styled;
+      changed = true;
+    }
+    if (changed) jobs.push(["cover", { fields }]);
+  }
+
   // Whichever photo-set sections this template has -- "photoSet" (incoming-stage photos) and/or
   // "finalPhotoSet" (final-stage) -- see selectBestPhotos' preferredStage param.
   for (const [id, preferredStage] of [
@@ -386,7 +449,13 @@ export async function autoDraftJob(scan: JobScanResult, template: ReportTemplate
   }
 
   const results = await Promise.all(jobs);
-  const patches: Record<string, Partial<SectionState>> = Object.fromEntries(results.filter((e): e is [string, Partial<SectionState>] => e !== null));
+  // Several steps can each fill some of the cover's fields: their fields add up rather than the
+  // last one replacing the rest.
+  const patches: Record<string, Partial<SectionState>> = {};
+  for (const [id, patch] of results.filter((e): e is [string, Partial<SectionState>] => e !== null)) {
+    const before = patches[id];
+    patches[id] = before ? { ...before, ...patch, ...(before.fields || patch.fields ? { fields: { ...before.fields, ...patch.fields } } : {}) } : patch;
+  }
   for (const [id, compactContent] of Object.entries(compactPatches)) patches[id] = { ...patches[id], compactContent };
   if (Object.keys(patches).length > 0) await updateSectionStates(jobRoot, patches);
 }

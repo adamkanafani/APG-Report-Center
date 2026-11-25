@@ -73,6 +73,13 @@ const MODEL_TOKEN =
  * rather than left in the customer name. */
 const UNIT_TOKEN = /^(([A-Z]{1,3}-)?GT[\dA-Z]{1,2}|D?CT\d+|U\d+|[A-Z]{2,4}-\d{1,3})$/i;
 
+/** Acronyms the reports print in capitals wherever they turn up: OEMs, combustion system names
+ * (DLN, PSM, MNQC, LEC), utilities ("NRG", "GPC", "HPI") and plant initials ("TH Wharton"). */
+const KEEP_UPPER = new Set([
+  "GE", "APG", "TBC", "PO", "NDT", "MHI", "DLN", "LLC", "UT", "FS", "SRP", "TVA", "NRG", "AEP", "PGE", "APS", "TEP", "FMPA", "PSE", "LP", "CT", "GT",
+  "PSM", "MNQC", "LEC", "LECIII", "TH", "HPI", "GPC", "SS", "CS", "TP", "TPS", "CD", "IGV",
+]);
+
 /** "1ST STAGE NOZZLE" → "1st Stage Nozzle"; codes with digits stay as written ("CM2", "R1-6"). */
 function titleCase(s: string): string {
   return s
@@ -80,16 +87,16 @@ function titleCase(s: string): string {
     .map((w) => {
       if (/^\d+(st|nd|rd|th)$/i.test(w)) return w.toLowerCase();
       if (/\d/.test(w)) return w.toUpperCase();
+      if (KEEP_UPPER.has(w.toUpperCase().replace(/[^A-Z]/g, ""))) return w.toUpperCase();
       return w.toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase());
     })
-    .join("");
+    .join("")
+    .replace(/\bDLN1\b/g, "DLN");
 }
 
 /** A plant unit written after the model ("V84.2 YK-CT3 COMPRESSOR DIFFUSER", "W501F HM-GT1 ROW 2
  * RING SEGMENTS") -- the unit, not part of the part's name. */
 const UNIT_AFTER_MODEL = /^[A-Z]{1,3}-(GT|CT)[\dA-Z]{1,3}$/i;
-
-const KEEP_UPPER = new Set(["GE", "APG", "TBC", "PO", "NDT", "MHI", "DLN", "LLC", "UT", "FS", "SRP", "TVA", "NRG", "AEP", "PGE", "APS", "TEP", "FMPA", "PSE", "LP", "CT", "GT"]);
 
 /** All-caps text in report casing: words title-cased, model / unit tokens with digits kept upper
  * ("F7FA", "ZN-GT2"), ordinals lower ("1st"), and a few acronyms kept as-is. Mixed-case text is
@@ -105,7 +112,10 @@ function reportCase(s: string): string {
       return w.charAt(0) + w.slice(1).toLowerCase();
     })
     .join("")
-    .replace(/\bNozzles\b/, "Nozzle");
+    .replace(/\bNozzles\b/, "Nozzle")
+    .replace(/\bComb\.?(?=\s|$)/g, "Combustion")
+    // The covers write a DLN-1 set as plain "DLN" (Jobs 21558, 21561).
+    .replace(/\bDLN1\b/g, "DLN");
 }
 
 /** Best-effort parse of the job folder's own name, e.g. "20312 EMISSIONS F7EA 1ST STAGE NOZZLE
@@ -114,36 +124,58 @@ function reportCase(s: string): string {
  * from it on; quantity only when a "(QTY n)" suffix is present. */
 export function parseJobMetadataFromFolderName(jobRoot: string): JobMetadata {
   const folderName = path.basename(jobRoot);
-  const match = folderName.trim().match(/^(\d{4,6}(?:-\d{1,2})?)\s+(.+?)\s*(\(QTY\.?\s*(\d+)\.?\))?(\s+EQ\s*#?\s*\d+)?\s*$/i);
+  // "(QTY 10)", "(QTY. 1)", and a tube-and-retainer pair "(QTY 10 - 20 )" -- then maybe an asset
+  // number ("EQ 11196576") or which set this is ("SET H", Altura's flow sleeves).
+  const match = folderName
+    .trim()
+    .match(/^(\d{4,6}(?:-\d{1,2})?)\s+(.+?)\s*(\(QTY\.?\s*(\d+)(?:\s*-\s*(\d+))?\s*\.?\))?(\s+EQ\s*#?\s*\d+)?(\s+SET\s+([A-Z0-9]{1,3}))?\s*$/i);
   if (!match) return { jobNumber: "", customer: "", part: folderName, quantity: "", ...BLANK, sources: ["folder name"] };
-  const [, jobNumber, rawDescription, , quantity = ""] = match;
+  const [, jobNumber, rawDescription0, , qty = "", qty2 = "", , , set = ""] = match;
+  const quantity = qty2 ? `${qty}/ ${qty2}` : qty;
+  // A PO number written into the folder name ("V84.2 FLAME TUBE PO#TM020-2000027152") is the
+  // cover's PO, not part of the part.
+  const po = rawDescription0.match(/\s+PO\s*#\s*([A-Z0-9-]+)\s*$/i);
+  const rawDescription = po ? rawDescription0.slice(0, po.index) : rawDescription0;
   // An asset number or its placeholder mid-name ("ISOS - EQ# 10403457", "EQ#PENDING", "EQ TBD")
   // isn't part of the part, nor is the dash left hanging before it.
   const description = rawDescription.replace(/\s*-?\s*\bEQ\s*[#-]?\s*(\d{5,}|PENDING|TBD)\b/gi, " ").replace(/[\s\u2013-]+$/, "");
   const assetNumber = folderName.match(/\bEQ\s*#?\s*(\d{5,})/i)?.[1] ?? "";
   const words = description.trim().split(/\s+/);
+  // A lone "-" between the customer and the model ("CALPINE - V84.2 FLAME TUBE") belongs to
+  // neither; one inside the part ("ROW 1 - 8") stays.
+  const isDash = (w: string | undefined) => w !== undefined && /^[\u2013-]$/.test(w);
+  const trimDashes = (ws: string[]) => {
+    let a = 0, b = ws.length;
+    while (a < b && isDash(ws[a])) a++;
+    while (b > a && isDash(ws[b - 1])) b--;
+    return ws.slice(a, b);
+  };
   let modelIdx = words.findIndex((w) => MODEL_TOKEN.test(w));
   // "MHI 501F" (Mitsubishi-built 501F vanes) is a different part from Siemens' W501F -- keep the
   // OEM prefix as part of the model so the two never get mixed up.
   const mhi = modelIdx > 0 && /^MHI$/i.test(words[modelIdx - 1]);
   if (mhi) modelIdx -= 1;
 
-  let customerWords = modelIdx > 0 ? words.slice(0, modelIdx) : words.slice(0, 1);
+  let customerWords = trimDashes(modelIdx > 0 ? words.slice(0, modelIdx) : words.slice(0, 1));
+  // "PELICAN POWER BAYOU COVE GE F7EA ...": the GE is the turbine's maker, not the customer's name.
+  if (customerWords.length > 1 && /^GE$/i.test(customerWords[customerWords.length - 1])) customerWords = customerWords.slice(0, -1);
   const unitParts: string[] = [];
   const unitWord = customerWords.findIndex((w) => /^unit$/i.test(w));
   if (unitWord !== -1) {
     unitParts.push(...customerWords.slice(unitWord));
     customerWords = customerWords.slice(0, unitWord);
   }
-  customerWords = customerWords.filter((w) => {
-    if (UNIT_TOKEN.test(w)) {
-      unitParts.push(w);
-      return false;
-    }
-    return true;
-  });
+  customerWords = trimDashes(
+    customerWords.filter((w) => {
+      if (UNIT_TOKEN.test(w)) {
+        unitParts.push(w);
+        return false;
+      }
+      return true;
+    })
+  );
 
-  const partWords = (modelIdx >= 0 ? words.slice(modelIdx) : words.slice(1)).filter((w, i) => {
+  const partWords = trimDashes(modelIdx >= 0 ? words.slice(modelIdx) : words.slice(1)).filter((w, i) => {
     if (i > 0 && UNIT_AFTER_MODEL.test(w)) {
       unitParts.push(w);
       return false;
@@ -157,7 +189,8 @@ export function parseJobMetadataFromFolderName(jobRoot: string): JobMetadata {
     part: partWords.join(" ").toUpperCase(),
     quantity,
     ...BLANK,
-    unit: unitParts.join(" ").toUpperCase(),
+    customerPO: po ? po[1].toUpperCase() : BLANK.customerPO,
+    unit: [...unitParts.map((u) => u.toUpperCase()), set ? `Set ${set.toUpperCase()}` : ""].filter(Boolean).join(" "),
     assetNumber,
     turbineModel,
     component: titleCase(partWords.slice(mhi ? 2 : 1).join(" ")),
@@ -182,9 +215,20 @@ async function parseJobTag(absolutePath: string): Promise<Partial<JobMetadata> |
   const cust = fields["cust:"] ?? "";
   const eq = cust.match(/\s*\bEQ\s*#?\s*(\d{5,})/i);
   if (eq) result.assetNumber = eq[1];
-  if (cust) result.customer = cust.replace(/\s*\bEQ\s*#?\s*\d{5,}/i, "").trim();
+  if (cust) {
+    // Some write the customer, unit and asset # as one line with slashes ("CALPINE / BE-GT1 /
+    // 11144994", Job 18058): only the name is the customer.
+    const pieces = cust.replace(/\s*\bEQ\s*#?\s*\d{5,}/i, "").split(/\s*\/\s*/).map((p) => p.trim()).filter(Boolean);
+    const name = pieces.filter((p) => !/^\d{5,}$/.test(p) && !UNIT_TOKEN.test(p));
+    const asset = pieces.find((p) => /^\d{5,}$/.test(p));
+    if (asset && !result.assetNumber) result.assetNumber = asset;
+    const unitPiece = pieces.find((p) => UNIT_TOKEN.test(p));
+    if (unitPiece) result.unit = unitPiece.toUpperCase();
+    result.customer = (name.length > 0 ? name.join(" / ") : cust).trim();
+  }
   if (fields["part:"]) {
-    const words = fields["part:"].trim().split(/\s+/);
+    // An asset number (or a stray "EQ" left by one) is never part of the part's name.
+    const words = fields["part:"].replace(/\s*\bEQ\s*#?\s*(\d{5,})?\s*$/i, "").trim().split(/\s+/);
     const unit: string[] = [];
     while (words.length > 1 && UNIT_TOKEN.test(words[0])) unit.push(words.shift()!);
     result.part = words.join(" ");
@@ -204,6 +248,8 @@ async function readRouterAlloy(absolutePath: string): Promise<string> {
   }
   return "";
 }
+
+const COMBUSTION_PART = /transition|liner|\bcaps?\b|flow\s*sleeve|bullhorn|crossfire|basket|flame\s*tube|comb/i;
 
 function inferTurbineOEM(turbineModel: string): string {
   const m = turbineModel.trim();
@@ -270,12 +316,37 @@ export async function resolveJobMetadata(jobRoot: string, files: JobFile[]): Pro
   if (serialList) {
     try {
       const table = await parseSerialNumberList(serialList.absolutePath);
-      const serials = [...new Set((table?.rows ?? []).map((r) => (r["Serial #"] ?? "").trim()).filter(Boolean))];
+      const rows = table?.rows ?? [];
+      const serials = [...new Set(rows.map((r) => (r["Serial #"] ?? "").trim()).filter(Boolean))];
       if (serials.length > 0 && serials.length <= 12) {
         const lines: string[] = [];
         for (let i = 0; i < serials.length; i += 3) lines.push(serials.slice(i, i + 3).join(", "));
         metadata.serialNumbers = lines.join("\n");
         note("DS-0404");
+      }
+      // A combustion set with no "(QTY n)" in the folder name: the pieces logged on the serial
+      // sheet are the quantity (ten liners, ten transition pieces). Not for a nozzle or vane
+      // ring, whose cover counts the ring, not its segments.
+      if (!metadata.quantity && serials.length > 0 && COMBUSTION_PART.test(metadata.part)) {
+        metadata.quantity = String(serials.length);
+        note("DS-0404");
+      }
+      // The drawing numbers logged against the pieces are the cover's part numbers -- a set
+      // usually carries one to three ("119E1477G015 / 119E1477G016").
+      // Only numbers shaped like an OEM drawing number ("119E1477G015", "775J667001",
+      // "WW143D7407G004"); the column also collects vendor codes and notes ("V/C: 41602",
+      // "HCSC702491R0001") that must not reach the cover. Revision letters are left off.
+      if (!metadata.partNumbers) {
+        const seen = new Map<string, string>();
+        for (const r of rows) {
+          const d = (r["Drawing #'s"] ?? "").replace(/\s*\bREV\.?\s*[A-Z0-9]*.*$/i, "").replace(/^WW\s+/i, "WW").trim();
+          if (/^(WW)?\d{3}[A-Z]\d{3,6}([A-Z]\d{1,3})?$/i.test(d) && !seen.has(d.toUpperCase())) seen.set(d.toUpperCase(), d.toUpperCase());
+        }
+        const drawings = [...seen.values()].sort();
+        if (drawings.length > 0 && drawings.length <= 3) {
+          metadata.partNumbers = drawings.join("/ ");
+          note("DS-0404");
+        }
       }
     } catch {
       // leave blank
@@ -295,6 +366,8 @@ export async function resolveJobMetadata(jobRoot: string, files: JobFile[]): Pro
     }
   }
 
+  // One flame tube, one basket: a combustion part named in the singular with no count anywhere.
+  if (!metadata.quantity && COMBUSTION_PART.test(metadata.part) && !/s\s*$/i.test(metadata.part.trim())) metadata.quantity = "1";
   if (!metadata.turbineOEM) metadata.turbineOEM = inferTurbineOEM(metadata.turbineModel);
   // Folder names and JOB TAGs are all caps ("CALPINE", "F7FA 1ST STAGE NOZZLES"); the reports
   // print "Calpine", "F7FA 1st Stage Nozzle".

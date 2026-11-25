@@ -326,6 +326,38 @@ export async function findPriorReport(jobRoot: string, metadata: JobMetadata, ki
   return null;
 }
 
+/** The most recent finished report for the same customer as written in the folder name ("PELICAN
+ * POWER BAYOU COVE", "DOW PLAQUEMINE", "GPC ROBINS PLANT"), whatever the part. Folder names run
+ * the owner and the plant together; the report covers split them ("Dow" / unit "LAO-GT700",
+ * "Georgia Power" / "Robins Plant"), and the same people write them the same way next time. */
+export async function findCustomerReport(jobRoot: string, metadata: JobMetadata): Promise<PriorReport | null> {
+  // Matched on the folder names' own wording (a JOB TAG may have renamed this job's customer).
+  const customer = parseJobMetadataFromFolderName(jobRoot).customer.trim().toLowerCase();
+  if (!customer) return null;
+  const parentTree = path.dirname(path.dirname(jobRoot));
+  const workingJobs = /working jobs/i.test(path.basename(parentTree)) ? parentTree : DEFAULT_WORKING_JOBS;
+  if (!(await fs.stat(toLongPath(workingJobs)).catch(() => null))?.isDirectory()) return null;
+  const current = parseInt(metadata.jobNumber, 10) || Number.MAX_SAFE_INTEGER;
+  const sameCustomer = (await listJobFolders(workingJobs))
+    .map((j) => ({ ...j, meta: parseJobMetadataFromFolderName(j.folder) }))
+    .filter((j) => j.meta.jobNumber && j.meta.jobNumber !== metadata.jobNumber && j.meta.customer.trim().toLowerCase() === customer)
+    .map((j) => ({ ...j, n: parseInt(j.meta.jobNumber, 10) }))
+    // Most recent earlier job first, then later ones.
+    .sort((a, b) => (a.n < current) !== (b.n < current) ? (a.n < current ? -1 : 1) : a.n < current ? b.n - a.n : a.n - b.n)
+    .slice(0, 12);
+  for (const c of sameCustomer) {
+    for (const kind of ["ia", "repair"] as const) {
+      const dir = path.join(c.folder, REPORT_DIRS[kind]);
+      const names = await fs.readdir(toLongPath(dir)).catch(() => [] as string[]);
+      const deck = names
+        .filter((n) => /\.pptx$/i.test(n) && REPORT_NAME[kind].test(n) && !/^~\$|^copy of|[\s_-]fs\.pptx$|- copy|\btempl/i.test(n))
+        .sort((a, b) => deckRank(a) - deckRank(b) || a.length - b.length)[0];
+      if (deck) return { jobNumber: c.meta.jobNumber, jobFolderName: c.name, file: path.join(dir, deck) };
+    }
+  }
+  return null;
+}
+
 /** This job's own finished deck of the given kind -- for the Repair Report, the job's I&A deck in
  * "7A Inspection Report": its cover is the tech rep's corrected one (customer site, PO, serials,
  * material, coating, boxes) and its recommendations are what the Repair Summary restates in the

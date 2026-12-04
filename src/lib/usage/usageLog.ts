@@ -188,10 +188,26 @@ export type UsageLine = {
  * key. `allowed` is false on any computer without that key, and then nothing is read at all.
  */
 export async function readAllUsage(): Promise<{ lines: UsageLine[]; reachable: boolean; allowed: boolean }> {
-  let privateKey: ReturnType<typeof createPrivateKey>;
-  try {
-    privateKey = createPrivateKey(await fs.readFile(PRIVATE_KEY_FILE, "utf8"));
-  } catch {
+  // The usual place, then the same folder found from the home folder (in case this process's
+  // LOCALAPPDATA points somewhere else), then APG_USAGE_KEY if set.
+  const candidates = [...new Set([
+    PRIVATE_KEY_FILE,
+    path.join(os.homedir(), "AppData", "Local", "APGReportCenter", "usage-private-key.pem"),
+    ...(process.env.APG_USAGE_KEY ? [process.env.APG_USAGE_KEY] : []),
+  ])];
+  let privateKey: ReturnType<typeof createPrivateKey> | undefined;
+  const tried: string[] = [];
+  for (const file of candidates) {
+    try {
+      privateKey = createPrivateKey(await fs.readFile(file, "utf8"));
+      break;
+    } catch (err) {
+      tried.push(`${file}: ${(err as NodeJS.ErrnoException).code ?? (err as Error).message}`);
+    }
+  }
+  if (!privateKey) {
+    // Only in this PC's own server window; the page itself still just says "not found".
+    console.error(`/usage: no usage key found (LOCALAPPDATA=${process.env.LOCALAPPDATA ?? "(not set)"}).\n  ${tried.join("\n  ")}`);
     return { lines: [], reachable: false, allowed: false };
   }
   let names: string[];

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { jobNumberOf, recordUsage, repairContext } from "@/lib/usage/usageLog";
 import { scanJobFolder } from "@/bucketsBlades/lib/ingest/scanJobFolder";
 import { resolveReportTemplate } from "@/bucketsBlades/lib/report-templates";
 import { loadJobState, saveJobState, applySectionOrder, ensureReportStartDate } from "@/bucketsBlades/lib/state/jobState";
@@ -11,6 +12,8 @@ export async function POST(request: NextRequest) {
 
   try {
     const scanResult = await scanJobFolder(jobRoot, resolveReportTemplate(body.reportType));
+    const { builder, part } = repairContext(request.headers.get("referer"), "Buckets & Blades");
+    recordUsage(builder, "opened job", { part, jobNumber: jobNumberOf(jobRoot), report: resolveReportTemplate(body.reportType).reportType });
     // Best-effort: builds the initial draft for every AI-assisted section right here, so the
     // tech rep lands on a completed draft to review rather than a page of "Generate" buttons.
     // Never throws — per-section failures are recorded as `draftError` on that section alone.

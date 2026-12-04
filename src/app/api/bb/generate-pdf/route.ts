@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { jobNumberOf, recordUsage, repairContext } from "@/lib/usage/usageLog";
 import { generateReportPdf } from "@/bucketsBlades/lib/pdf/generateReport";
 
 export async function POST(request: NextRequest) {
@@ -9,6 +10,8 @@ export async function POST(request: NextRequest) {
 
   try {
     const { buffer, skippedAttachments } = await generateReportPdf(jobRoot, reportType);
+    const { builder, part } = repairContext(request.headers.get("referer"), "Buckets & Blades");
+    recordUsage(builder, "generated report", { part, jobNumber: jobNumberOf(jobRoot), report: reportType ?? "Incoming Report" });
     return new NextResponse(new Uint8Array(buffer), {
       headers: {
         "Content-Type": "application/pdf",

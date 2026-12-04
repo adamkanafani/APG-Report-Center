@@ -3,6 +3,7 @@ import { promises as fs } from "fs";
 import os from "os";
 import path from "path";
 import { NextResponse, type NextRequest } from "next/server";
+import { recordUsage } from "@/lib/usage/usageLog";
 
 // The ATS Report Reviewer runs paid Claude AI checks, so it opens only for its named reviewers,
 // each with a user name and password -- so every sign-in and every review is on record against
@@ -107,6 +108,9 @@ export function apiUserId(user: string): string {
 export const USAGE_LOG = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "APGReportCenter", "ats-reviewer-usage.jsonl");
 
 export async function logUsage(event: Record<string, unknown>): Promise<void> {
+  // Also to the shared usage folder on T:, with the other builders (see lib/usage/usageLog.ts).
+  const { event: name, ...rest } = event;
+  recordUsage("ATS Report Reviewer", String(name ?? "event"), rest);
   try {
     await fs.mkdir(path.dirname(USAGE_LOG), { recursive: true });
     await fs.appendFile(USAGE_LOG, JSON.stringify({ time: new Date().toISOString(), computer: os.hostname(), windowsUser: os.userInfo().username, ...event }) + "\n");

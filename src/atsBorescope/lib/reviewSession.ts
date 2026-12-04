@@ -6,14 +6,16 @@ export interface ReviewSession {
   template: LoadedDocx;
   units: RawPhotoUnit[];
   createdAt: number;
+  /** The raw borescope file's name, for the usage log. */
+  rawName?: string;
 }
 
 const SESSION_TTL_MS = 60 * 60 * 1000; // 1 hour -- a scan is cheap to redo, so no need to keep longer.
 const sessions = new Map<string, ReviewSession>();
 
-export function createSession(template: LoadedDocx, units: RawPhotoUnit[]): string {
+export function createSession(template: LoadedDocx, units: RawPhotoUnit[], rawName?: string): string {
   const id = randomUUID();
-  sessions.set(id, { template, units, createdAt: Date.now() });
+  sessions.set(id, { template, units, createdAt: Date.now(), rawName });
   return id;
 }
 

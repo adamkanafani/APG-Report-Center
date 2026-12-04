@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { jobNumberOf, recordUsage } from "@/lib/usage/usageLog";
 import { promises as fs } from "fs";
 import { loadDocx } from "@/atsBorescope/lib/docx/zip";
 import { parseRawMdiPhotoUnits } from "@/atsBorescope/lib/docx/rawMdiParser";
@@ -55,7 +56,9 @@ export async function POST(request: NextRequest) {
       };
     });
 
-    const sessionId = createSession(templateLoaded, units);
+    const rawName = rawPath.split(/[\\/]/).pop();
+    const sessionId = createSession(templateLoaded, units, rawName);
+    recordUsage("ATS Borescope", "scanned raw file", { jobNumber: jobNumberOf(rawPath), file: rawName, photos: units.length });
 
     return NextResponse.json({
       sessionId,

@@ -345,3 +345,11 @@
   text-transform: uppercase;
   opacity: 0.9;
 }
+
+/* /usage: who's using the builders */
+.usage { width: min(1100px, 94vw); margin: 1rem auto 3rem; background: rgba(255, 255, 255, 0.94); color: #1a2433; border-radius: 12px; padding: 1.25rem 1.5rem; }
+.usage h2 { font-size: 1.05rem; margin: 1rem 0 0.5rem; }
+.usage table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+.usage th, .usage td { text-align: left; padding: 0.35rem 0.5rem; border-bottom: 1px solid #dde3ea; }
+.usage th { font-weight: 600; color: #4a5768; }
+.usage-note { font-size: 0.8rem; color: #5a6676; margin-top: 1rem; }

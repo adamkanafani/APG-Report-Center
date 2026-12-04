@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { jobNumberOf, recordUsage } from "@/lib/usage/usageLog";
 import { saveDocx } from "@/atsBorescope/lib/docx/zip";
 import { assembleReport } from "@/atsBorescope/lib/docx/templateAssembler";
 import type { PhotosSection } from "@/atsBorescope/lib/docx/photosSectionMap";
@@ -36,6 +37,7 @@ export async function POST(request: NextRequest) {
       excludedSections,
     });
     const buffer = await saveDocx(session.template);
+    recordUsage("ATS Borescope", "generated report", { jobNumber: jobNumberOf(session.rawName), file: session.rawName, inserted: result.inserted });
 
     return new NextResponse(new Uint8Array(buffer), {
       headers: {

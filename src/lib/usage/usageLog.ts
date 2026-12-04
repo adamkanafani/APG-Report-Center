@@ -1,3 +1,4 @@
+import { constants, createCipheriv, createDecipheriv, createHash, createPrivateKey, privateDecrypt, publicEncrypt, randomBytes } from "crypto";
 import { promises as fs } from "fs";
 import os from "os";
 import path from "path";
@@ -14,12 +15,19 @@ import { REPAIR_PARTS } from "../repairParts";
  * isn't reachable they wait in the queue and go up with the next event. None of this can
  * throw into a route or hold one up: callers don't await it, and a hung network share only
  * ever ties up one write at a time.
+ *
+ * Only the log's owner can read it. Every line is encrypted (AES-256-GCM, its key wrapped with
+ * the RSA public key below) before it's queued, so the queue and the T: files are unreadable to
+ * anyone else, and the files are named by a hash, not the person. The matching private key lives
+ * only on the owner's PC (%LOCALAPPDATA%\APGReportCenter\usage-private-key.pem), never in this
+ * repo; /usage shows nothing on any computer without it.
  */
 export const SHARED_USAGE_DIR = process.env.APG_USAGE_DIR || "T:\\APG Report Center\\Usage";
 
 const LOCAL_DIR = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "APGReportCenter");
 const PENDING = path.join(LOCAL_DIR, "usage-pending.jsonl");
 const SENDING = path.join(LOCAL_DIR, "usage-sending.jsonl");
+const PRIVATE_KEY_FILE = path.join(LOCAL_DIR, "usage-private-key.pem");
 const SHARED_TIMEOUT_MS = 5000;
 const RETRY_AFTER_MS = 5 * 60 * 1000;
 
@@ -30,12 +38,39 @@ export type Builder =
   | "ATS Borescope"
   | "ATS Report Reviewer";
 
-function safeName(s: string): string {
-  return s.replace(/[^A-Za-z0-9._-]+/g, "_");
+export function sharedUsageFile(): string {
+  const id = createHash("sha256").update(`${os.hostname()}-${os.userInfo().username}`.toLowerCase()).digest("hex").slice(0, 16);
+  return path.join(SHARED_USAGE_DIR, `${id}.jsonl`);
 }
 
-export function sharedUsageFile(): string {
-  return path.join(SHARED_USAGE_DIR, `${safeName(os.hostname())}-${safeName(os.userInfo().username)}.jsonl`);
+const USAGE_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
+MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAvs1Kp8JRBofJtVFpNuEJ
+uaTG+LT+MInSqVjXIhV8uGChQHPcqnH8iyqB0es6SQKygr2fcxY6K5nTa+a4VgWN
+9HfMx2O0PwLsswo0YQMpiMeM6f5LJ6b/Pe+mOm5AZVaqm5VEz8rKt27vgFofVGeP
+3HARFFp5Q9ewEkEIBwtmzD7sBNfhVj0k/Bt0fZBd0GPQhI1I1eo4uGIuLDejxfeE
+YtmeKCvkAuwmNrZ5vvxgVbEcrGke1HC7PrvyL7udoYseQkweM29gPezmnwH0pVSP
+Cvt15m8AuWw4kL+wz/GUC5BM0pxqhH2zv+bHouT4sIyRU0EPi6vv+cZJM1q/x4EQ
+/iEHHV2zNqUo8d1SnDNYnKOPl8/bT2inh9UWcYxerw34UiALyzMqxVwt/+h9koJY
+Zq3JUd3umOt5xwqs/QFP8ObkmU6cb+rlVzytd9FFB7VEVs5ze6Hlq7+9RGWjJV+o
+1th0mmZ9HHfmkChsrjt7my/i2jTvI8HiQ78/ar9AjbkdAgMBAAE=
+-----END PUBLIC KEY-----`;
+
+/** One event, sealed so only the private key's holder can open it. */
+export function sealLine(event: Record<string, unknown>): string {
+  const key = randomBytes(32);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const data = Buffer.concat([cipher.update(JSON.stringify(event), "utf8"), cipher.final()]);
+  const k = publicEncrypt({ key: USAGE_PUBLIC_KEY, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha256" }, key);
+  return JSON.stringify({ v: 1, k: k.toString("base64"), iv: iv.toString("base64"), t: cipher.getAuthTag().toString("base64"), d: data.toString("base64") });
+}
+
+function openLine(raw: string, privateKey: ReturnType<typeof createPrivateKey>): UsageLine {
+  const box = JSON.parse(raw);
+  const key = privateDecrypt({ key: privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha256" }, Buffer.from(box.k, "base64"));
+  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(box.iv, "base64"));
+  decipher.setAuthTag(Buffer.from(box.t, "base64"));
+  return JSON.parse(Buffer.concat([decipher.update(Buffer.from(box.d, "base64")), decipher.final()]).toString("utf8"));
 }
 
 /**
@@ -73,8 +108,13 @@ export function recordUsage(builder: Builder, event: string, fields: Record<stri
   try {
     user = os.userInfo().username;
   } catch {}
-  const line =
-    JSON.stringify({ time: new Date().toISOString(), windowsUser: user, computer: os.hostname(), builder, event, ...fields }) + "\n";
+  let line: string;
+  try {
+    line = sealLine({ time: new Date().toISOString(), windowsUser: user, computer: os.hostname(), builder, event, ...fields }) + "\n";
+  } catch (err) {
+    console.error("Couldn't seal a usage line:", err);
+    return;
+  }
   // Local appends run one after another so lines never interleave.
   chain = chain
     .then(async () => {
@@ -143,15 +183,24 @@ export type UsageLine = {
   [key: string]: unknown;
 };
 
-/** Every line in the shared usage folder (for the usage page). Unreadable files are skipped. */
-export async function readAllUsage(): Promise<{ lines: UsageLine[]; reachable: boolean }> {
+/**
+ * Every line in the shared usage folder (for the usage page), opened with the owner's private
+ * key. `allowed` is false on any computer without that key, and then nothing is read at all.
+ */
+export async function readAllUsage(): Promise<{ lines: UsageLine[]; reachable: boolean; allowed: boolean }> {
+  let privateKey: ReturnType<typeof createPrivateKey>;
+  try {
+    privateKey = createPrivateKey(await fs.readFile(PRIVATE_KEY_FILE, "utf8"));
+  } catch {
+    return { lines: [], reachable: false, allowed: false };
+  }
   let names: string[];
   try {
     names = (await fs.readdir(SHARED_USAGE_DIR)).filter((n) => n.endsWith(".jsonl"));
   } catch (err) {
     // No folder yet just means nobody's app has written to it yet.
     const notMadeYet = (err as NodeJS.ErrnoException).code === "ENOENT" && (await fs.stat(path.dirname(path.dirname(SHARED_USAGE_DIR))).then(() => true, () => false));
-    return { lines: [], reachable: notMadeYet };
+    return { lines: [], reachable: notMadeYet, allowed: true };
   }
   const lines: UsageLine[] = [];
   for (const name of names) {
@@ -160,11 +209,11 @@ export async function readAllUsage(): Promise<{ lines: UsageLine[]; reachable: b
       for (const raw of text.split("\n")) {
         if (!raw.trim()) continue;
         try {
-          lines.push(JSON.parse(raw));
+          lines.push(openLine(raw, privateKey));
         } catch {}
       }
     } catch {}
   }
   lines.sort((a, b) => (a.time < b.time ? 1 : -1));
-  return { lines, reachable: true };
+  return { lines, reachable: true, allowed: true };
 }

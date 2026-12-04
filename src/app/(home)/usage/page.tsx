@@ -1,9 +1,10 @@
 import { connection } from "next/server";
+import { notFound } from "next/navigation";
 import { HomeShell } from "../HomeShell";
 import { readAllUsage, SHARED_USAGE_DIR, type UsageLine } from "@/lib/usage/usageLog";
 
 // Who is using which builder: read from the shared usage folder on T: every time it's opened.
-// Not linked from the home screen; open /usage directly.
+// Not linked from the home screen; open /usage directly. Only works on the owner's PC.
 
 const fmt = (iso: string) =>
   new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -33,7 +34,9 @@ function byPerson(lines: UsageLine[]): Person[] {
 
 export default async function UsagePage() {
   await connection();
-  const { lines, reachable } = await readAllUsage();
+  const { lines, reachable, allowed } = await readAllUsage();
+  // Only the PC holding the usage log's private key can open this page; everyone else gets a 404.
+  if (!allowed) notFound();
   const people = byPerson(lines);
   return (
     <HomeShell subtitle="Who's using the report builders" back={{ href: "/", label: "Report Center" }}>

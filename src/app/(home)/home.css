@@ -347,7 +347,10 @@
 }
 
 /* /usage: who's using the builders */
-.usage { width: min(1100px, 94vw); margin: 1rem auto 3rem; background: rgba(255, 255, 255, 0.94); color: #1a2433; border-radius: 12px; padding: 1.25rem 1.5rem; }
+.home.home-wide { max-width: 1100px; }
+.usage { box-sizing: border-box; width: 100%; margin: 1.25rem 0 3rem; background: rgba(255, 255, 255, 0.94); color: #1a2433; border-radius: 12px; padding: 1.25rem 1.5rem; }
+.usage > p:only-child { margin: 0; }
+.usage .usage-tablewrap { overflow-x: auto; }
 .usage h2 { font-size: 1.05rem; margin: 1rem 0 0.5rem; }
 .usage table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
 .usage th, .usage td { text-align: left; padding: 0.35rem 0.5rem; border-bottom: 1px solid #dde3ea; }

@@ -5,9 +5,9 @@ import type { Theme } from "./lobs";
 /** The logo lockup and backdrop every Report Center screen shares. The tiles carry each line's own
  * look (APG blue, ATS black-and-red). A line's own screen takes over the Report Center's blue
  * backdrop as it opens (BackdropShift): ATS red floods in for Inspection; Repair has no animation. */
-export function HomeShell({ subtitle, back, theme = "apg", entrance, children }: { subtitle: string; back?: { href: string; label: string }; theme?: Theme; entrance?: Entrance; children: ReactNode }) {
+export function HomeShell({ subtitle, back, theme = "apg", entrance, wide, children }: { subtitle: string; back?: { href: string; label: string }; theme?: Theme; entrance?: Entrance; /** A wider column, for a page of tables (/usage). */ wide?: boolean; children: ReactNode }) {
   return (
-    <div className={`folder-picker home home-${theme}${entrance ? " home-entrance" : ""}`}>
+    <div className={`folder-picker home home-${theme}${entrance ? " home-entrance" : ""}${wide ? " home-wide" : ""}`}>
       {entrance && <BackdropShift entrance={entrance} />}
       {back && (
         <a className="home-link" href={back.href}>

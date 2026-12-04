@@ -39,7 +39,7 @@ export default async function UsagePage() {
   if (!allowed) notFound();
   const people = byPerson(lines);
   return (
-    <HomeShell subtitle="Who's using the report builders" back={{ href: "/", label: "Report Center" }}>
+    <HomeShell subtitle="Who's using the report builders" back={{ href: "/", label: "Report Center" }} wide>
       <div className="usage">
         {!reachable ? (
           <p>Can&apos;t reach the usage folder ({SHARED_USAGE_DIR}). Is T: connected?</p>
@@ -48,7 +48,7 @@ export default async function UsagePage() {
         ) : (
           <>
             <h2>By person</h2>
-            <table>
+            <div className="usage-tablewrap"><table>
               <thead>
                 <tr>
                   <th>Windows user</th>
@@ -75,9 +75,9 @@ export default async function UsagePage() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
             <h2>Latest activity</h2>
-            <table>
+            <div className="usage-tablewrap"><table>
               <thead>
                 <tr>
                   <th>When</th>
@@ -100,7 +100,7 @@ export default async function UsagePage() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
             <p className="usage-note">
               {lines.length} entries from {SHARED_USAGE_DIR}. Each person&apos;s app writes its own file there; nothing from the reports themselves is recorded.
             </p>

@@ -44,15 +44,15 @@ export function sharedUsageFile(): string {
 }
 
 const USAGE_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
-MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAvs1Kp8JRBofJtVFpNuEJ
-uaTG+LT+MInSqVjXIhV8uGChQHPcqnH8iyqB0es6SQKygr2fcxY6K5nTa+a4VgWN
-9HfMx2O0PwLsswo0YQMpiMeM6f5LJ6b/Pe+mOm5AZVaqm5VEz8rKt27vgFofVGeP
-3HARFFp5Q9ewEkEIBwtmzD7sBNfhVj0k/Bt0fZBd0GPQhI1I1eo4uGIuLDejxfeE
-YtmeKCvkAuwmNrZ5vvxgVbEcrGke1HC7PrvyL7udoYseQkweM29gPezmnwH0pVSP
-Cvt15m8AuWw4kL+wz/GUC5BM0pxqhH2zv+bHouT4sIyRU0EPi6vv+cZJM1q/x4EQ
-/iEHHV2zNqUo8d1SnDNYnKOPl8/bT2inh9UWcYxerw34UiALyzMqxVwt/+h9koJY
-Zq3JUd3umOt5xwqs/QFP8ObkmU6cb+rlVzytd9FFB7VEVs5ze6Hlq7+9RGWjJV+o
-1th0mmZ9HHfmkChsrjt7my/i2jTvI8HiQ78/ar9AjbkdAgMBAAE=
+MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAqcuZ3Mj90TqWXVDBCPaW
+PPh5OppaRyHUfvQ16LbT/WtkO5V9frR+KiiEDpZ996sAvIVNNBzC+HX2A8WaW+xe
+aHK5VFI5rulRj3wNpPUrl31k0hxomSPXnUV+ZiujQbdUB39k5ZFLVzypZCnL+lqZ
+fGDgzoO3CqHWVwbYxpo74nVmFtQowR5NR3OswyMsM0giphOeIuC5R3GuekGRjl8z
+/h+lNiAIMzsfZlxqPHGtzLGZ5lZsp65/lOgyHuXfR/JkYXXh2ZNHQ2ugOrNLIf+R
+URUPVclkMz3hSgD27OgA4oHeMlnCovhATNJQKHgKLDhoZf8Vy1RHPVULgIiUsj3+
+9OotApYgxqDzisYgK8m/pnETz/l+pwiPvNWZH4wdHWTBkH3eHYDFlj040hzIPcZm
+oUt1B4ebvxKU2HhPmOdp1sbVLMhyb0EyvUClMUV/LTqeLF+VhPjiC8OPW3029Q0D
+1lVvBSvBm9YSYelyeMxHTTjwJ7AHNQw1Sse6Sbnt0Iv1AgMBAAE=
 -----END PUBLIC KEY-----`;
 
 /** One event, sealed so only the private key's holder can open it. */

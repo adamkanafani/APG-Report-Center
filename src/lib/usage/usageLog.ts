@@ -3,6 +3,7 @@ import { promises as fs } from "fs";
 import os from "os";
 import path from "path";
 import { REPAIR_PARTS } from "../repairParts";
+import { appendRemote, readRemote } from "./githubSink";
 
 /**
  * Who is using which builder, so we can see who has picked the app up and who hasn't.
@@ -10,26 +11,26 @@ import { REPAIR_PARTS } from "../repairParts";
  * One JSON line per event (job opened, section drafted, report generated, review run): the
  * Windows user, the computer, the builder, the job number and the time. No report content.
  *
- * Lines go to a small local queue in %LOCALAPPDATA%\APGReportCenter. For now that's where they
- * stay: there is no shared folder until one is chosen (the T: drive is deliberately not used).
- * If APG_USAGE_DIR names an existing folder, queued lines are moved up to one file per person
- * there; the app never creates that folder. None of this can throw into a route or hold one
- * up: callers don't await it, and a hung network share only ever ties up one write at a time.
+ * Lines go first to a small local queue in %LOCALAPPDATA%\APGReportCenter, then up to the
+ * owner's private GitHub repo (see githubSink.ts), one file per PC per month. If GitHub can't
+ * be reached they wait in the queue and go up with a later event. Nothing is written to T: or
+ * any shared drive. None of this can throw into a route or hold one up: callers don't await
+ * it, and only one upload runs at a time.
  *
  * Only the log's owner can read it. Every line is encrypted (AES-256-GCM, its key wrapped with
- * the RSA public key below) before it's queued, so the queue and the T: files are unreadable to
+ * the RSA public key below) before it's queued, so the queue and the GitHub files are unreadable to
  * anyone else, and the files are named by a hash, not the person. The matching private key lives
  * only on the owner's PC (%LOCALAPPDATA%\APGReportCenter\usage-private-key.pem), never in this
  * repo; /usage shows nothing on any computer without it.
  */
-/** The shared usage folder, or undefined when none is set (the default: lines stay queued locally). */
-export const SHARED_USAGE_DIR: string | undefined = process.env.APG_USAGE_DIR || undefined;
+/** Where the log ends up, for the usage page. */
+export const USAGE_HOME = "the private APG-Usage repo on GitHub";
 
 const LOCAL_DIR = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "APGReportCenter");
 const PENDING = path.join(LOCAL_DIR, "usage-pending.jsonl");
 const SENDING = path.join(LOCAL_DIR, "usage-sending.jsonl");
 const PRIVATE_KEY_FILE = path.join(LOCAL_DIR, "usage-private-key.pem");
-const SHARED_TIMEOUT_MS = 5000;
+const SHARED_TIMEOUT_MS = 30_000;
 const RETRY_AFTER_MS = 5 * 60 * 1000;
 
 export type Builder =
@@ -39,9 +40,9 @@ export type Builder =
   | "ATS Borescope"
   | "ATS Report Reviewer";
 
-export function sharedUsageFile(dir: string): string {
-  const id = createHash("sha256").update(`${os.hostname()}-${os.userInfo().username}`.toLowerCase()).digest("hex").slice(0, 16);
-  return path.join(dir, `${id}.jsonl`);
+/** This PC and Windows user, as a hash (the usage files are named by this, not the person). */
+export function usageId(): string {
+  return createHash("sha256").update(`${os.hostname()}-${os.userInfo().username}`.toLowerCase()).digest("hex").slice(0, 16);
 }
 
 const USAGE_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
@@ -126,10 +127,9 @@ export function recordUsage(builder: Builder, event: string, fields: Record<stri
     .then(() => void flush());
 }
 
-/** Move queued lines up to the shared folder. Exported for tests; resolves when this try is done. */
+/** Move queued lines up to GitHub. Exported for tests; resolves when this try is done. */
 export async function flush(force = false): Promise<void> {
-  const dir = SHARED_USAGE_DIR;
-  if (!dir) return; // No shared folder chosen: everything stays in the local queue.
+  if (process.env.APG_USAGE_OFF) return; // Keep everything in the local queue (tests, offline use).
   if (sending) return;
   if (!force && lastFailure && Date.now() - lastFailure < RETRY_AFTER_MS) return;
   sending = true;
@@ -142,17 +142,13 @@ export async function flush(force = false): Promise<void> {
       if (!moved) return;
     }
     const text = await fs.readFile(SENDING, "utf8");
-    if (text) {
-      // Never create the shared folder: if it isn't there, the lines wait in the queue.
-      if (!(await fs.stat(dir)).isDirectory()) throw new Error(`${dir} is not a folder`);
-      await fs.appendFile(sharedUsageFile(dir), text);
-    }
+    if (text) await appendRemote(usageId(), text);
     await fs.unlink(SENDING);
     // Lines that came in while this ran go up too.
     // (If a new line is being written right now the rename fails; it goes up next time.)
     if (await fs.rename(PENDING, SENDING).then(() => true, () => false)) {
       const more = await fs.readFile(SENDING, "utf8");
-      if (more) await fs.appendFile(sharedUsageFile(dir), more);
+      if (more) await appendRemote(usageId(), more);
       await fs.unlink(SENDING);
     }
   })();
@@ -163,8 +159,7 @@ export async function flush(force = false): Promise<void> {
     const result = await Promise.race([work.then(() => "ok" as const), timeout]);
     if (result === "timeout") {
       lastFailure = Date.now();
-      // Keep `sending` set until the stuck write actually settles, so writes never pile up
-      // behind a hung share.
+      // Keep `sending` set until the stuck upload actually settles, so uploads never pile up.
       work.catch(() => {}).finally(() => (sending = false));
       return;
     }
@@ -188,10 +183,10 @@ export type UsageLine = {
 };
 
 /**
- * Every usage line this PC can see (for the usage page): its own local queue, plus the shared
- * folder when one is set. Opened with the owner's private key. `allowed` is false on any
- * computer without that key, and then nothing is read at all. `reachable` is false only when a
- * shared folder is set but can't be read.
+ * Every usage line (for the usage page): everyone's uploaded lines from GitHub plus this PC's own
+ * queue, opened with the owner's private key. `allowed` is false on any computer without that
+ * key, and then nothing is read at all. `reachable` is false when GitHub couldn't be read (the
+ * page then shows only this PC's queue).
  */
 export async function readAllUsage(): Promise<{ lines: UsageLine[]; reachable: boolean; allowed: boolean }> {
   // The usual place, then the same folder found from the home folder (in case this process's
@@ -216,24 +211,19 @@ export async function readAllUsage(): Promise<{ lines: UsageLine[]; reachable: b
     console.error(`/usage: no usage key found (LOCALAPPDATA=${process.env.LOCALAPPDATA ?? "(not set)"}).\n  ${tried.join("\n  ")}`);
     return { lines: [], reachable: false, allowed: false };
   }
-  // This PC's own queue (lines not yet moved anywhere), then the shared folder if one is set.
-  const files = [PENDING, SENDING];
+  // Everyone's uploaded lines from GitHub, plus this PC's own queue (lines not uploaded yet).
+  const texts: string[] = [];
   let reachable = true;
-  if (SHARED_USAGE_DIR) {
-    try {
-      files.push(...(await fs.readdir(SHARED_USAGE_DIR)).filter((n) => n.endsWith(".jsonl")).map((n) => path.join(SHARED_USAGE_DIR!, n)));
-    } catch {
-      reachable = false;
-    }
+  try {
+    texts.push(...(await readRemote()));
+  } catch (err) {
+    console.error("/usage: couldn't read the usage repo:", err);
+    reachable = false;
   }
+  texts.push(await fs.readFile(PENDING, "utf8").catch(() => ""));
+  texts.push(await fs.readFile(SENDING, "utf8").catch(() => ""));
   const lines: UsageLine[] = [];
-  for (const file of files) {
-    let text: string;
-    try {
-      text = await fs.readFile(file, "utf8");
-    } catch {
-      continue;
-    }
+  for (const text of texts) {
     for (const raw of text.split("\n")) {
       if (!raw.trim()) continue;
       try {

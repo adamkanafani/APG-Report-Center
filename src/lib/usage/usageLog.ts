@@ -10,11 +10,11 @@ import { REPAIR_PARTS } from "../repairParts";
  * One JSON line per event (job opened, section drafted, report generated, review run): the
  * Windows user, the computer, the builder, the job number and the time. No report content.
  *
- * Lines go first to a small local queue in %LOCALAPPDATA%\APGReportCenter, then are moved to
- * one file per person in the shared usage folder on T: (APG_USAGE_DIR overrides it). If T:
- * isn't reachable they wait in the queue and go up with the next event. None of this can
- * throw into a route or hold one up: callers don't await it, and a hung network share only
- * ever ties up one write at a time.
+ * Lines go to a small local queue in %LOCALAPPDATA%\APGReportCenter. For now that's where they
+ * stay: there is no shared folder until one is chosen (the T: drive is deliberately not used).
+ * If APG_USAGE_DIR names an existing folder, queued lines are moved up to one file per person
+ * there; the app never creates that folder. None of this can throw into a route or hold one
+ * up: callers don't await it, and a hung network share only ever ties up one write at a time.
  *
  * Only the log's owner can read it. Every line is encrypted (AES-256-GCM, its key wrapped with
  * the RSA public key below) before it's queued, so the queue and the T: files are unreadable to
@@ -22,7 +22,8 @@ import { REPAIR_PARTS } from "../repairParts";
  * only on the owner's PC (%LOCALAPPDATA%\APGReportCenter\usage-private-key.pem), never in this
  * repo; /usage shows nothing on any computer without it.
  */
-export const SHARED_USAGE_DIR = process.env.APG_USAGE_DIR || "T:\\APG Report Center\\Usage";
+/** The shared usage folder, or undefined when none is set (the default: lines stay queued locally). */
+export const SHARED_USAGE_DIR: string | undefined = process.env.APG_USAGE_DIR || undefined;
 
 const LOCAL_DIR = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "APGReportCenter");
 const PENDING = path.join(LOCAL_DIR, "usage-pending.jsonl");
@@ -38,9 +39,9 @@ export type Builder =
   | "ATS Borescope"
   | "ATS Report Reviewer";
 
-export function sharedUsageFile(): string {
+export function sharedUsageFile(dir: string): string {
   const id = createHash("sha256").update(`${os.hostname()}-${os.userInfo().username}`.toLowerCase()).digest("hex").slice(0, 16);
-  return path.join(SHARED_USAGE_DIR, `${id}.jsonl`);
+  return path.join(dir, `${id}.jsonl`);
 }
 
 const USAGE_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
@@ -127,6 +128,8 @@ export function recordUsage(builder: Builder, event: string, fields: Record<stri
 
 /** Move queued lines up to the shared folder. Exported for tests; resolves when this try is done. */
 export async function flush(force = false): Promise<void> {
+  const dir = SHARED_USAGE_DIR;
+  if (!dir) return; // No shared folder chosen: everything stays in the local queue.
   if (sending) return;
   if (!force && lastFailure && Date.now() - lastFailure < RETRY_AFTER_MS) return;
   sending = true;
@@ -140,15 +143,16 @@ export async function flush(force = false): Promise<void> {
     }
     const text = await fs.readFile(SENDING, "utf8");
     if (text) {
-      await fs.mkdir(SHARED_USAGE_DIR, { recursive: true });
-      await fs.appendFile(sharedUsageFile(), text);
+      // Never create the shared folder: if it isn't there, the lines wait in the queue.
+      if (!(await fs.stat(dir)).isDirectory()) throw new Error(`${dir} is not a folder`);
+      await fs.appendFile(sharedUsageFile(dir), text);
     }
     await fs.unlink(SENDING);
     // Lines that came in while this ran go up too.
     // (If a new line is being written right now the rename fails; it goes up next time.)
     if (await fs.rename(PENDING, SENDING).then(() => true, () => false)) {
       const more = await fs.readFile(SENDING, "utf8");
-      if (more) await fs.appendFile(sharedUsageFile(), more);
+      if (more) await fs.appendFile(sharedUsageFile(dir), more);
       await fs.unlink(SENDING);
     }
   })();
@@ -184,8 +188,10 @@ export type UsageLine = {
 };
 
 /**
- * Every line in the shared usage folder (for the usage page), opened with the owner's private
- * key. `allowed` is false on any computer without that key, and then nothing is read at all.
+ * Every usage line this PC can see (for the usage page): its own local queue, plus the shared
+ * folder when one is set. Opened with the owner's private key. `allowed` is false on any
+ * computer without that key, and then nothing is read at all. `reachable` is false only when a
+ * shared folder is set but can't be read.
  */
 export async function readAllUsage(): Promise<{ lines: UsageLine[]; reachable: boolean; allowed: boolean }> {
   // The usual place, then the same folder found from the home folder (in case this process's
@@ -210,26 +216,31 @@ export async function readAllUsage(): Promise<{ lines: UsageLine[]; reachable: b
     console.error(`/usage: no usage key found (LOCALAPPDATA=${process.env.LOCALAPPDATA ?? "(not set)"}).\n  ${tried.join("\n  ")}`);
     return { lines: [], reachable: false, allowed: false };
   }
-  let names: string[];
-  try {
-    names = (await fs.readdir(SHARED_USAGE_DIR)).filter((n) => n.endsWith(".jsonl"));
-  } catch (err) {
-    // No folder yet just means nobody's app has written to it yet.
-    const notMadeYet = (err as NodeJS.ErrnoException).code === "ENOENT" && (await fs.stat(path.dirname(path.dirname(SHARED_USAGE_DIR))).then(() => true, () => false));
-    return { lines: [], reachable: notMadeYet, allowed: true };
+  // This PC's own queue (lines not yet moved anywhere), then the shared folder if one is set.
+  const files = [PENDING, SENDING];
+  let reachable = true;
+  if (SHARED_USAGE_DIR) {
+    try {
+      files.push(...(await fs.readdir(SHARED_USAGE_DIR)).filter((n) => n.endsWith(".jsonl")).map((n) => path.join(SHARED_USAGE_DIR!, n)));
+    } catch {
+      reachable = false;
+    }
   }
   const lines: UsageLine[] = [];
-  for (const name of names) {
+  for (const file of files) {
+    let text: string;
     try {
-      const text = await fs.readFile(path.join(SHARED_USAGE_DIR, name), "utf8");
-      for (const raw of text.split("\n")) {
-        if (!raw.trim()) continue;
-        try {
-          lines.push(openLine(raw, privateKey));
-        } catch {}
-      }
-    } catch {}
+      text = await fs.readFile(file, "utf8");
+    } catch {
+      continue;
+    }
+    for (const raw of text.split("\n")) {
+      if (!raw.trim()) continue;
+      try {
+        lines.push(openLine(raw, privateKey));
+      } catch {}
+    }
   }
   lines.sort((a, b) => (a.time < b.time ? 1 : -1));
-  return { lines, reachable: true, allowed: true };
+  return { lines, reachable, allowed: true };
 }

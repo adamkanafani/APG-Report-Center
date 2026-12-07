@@ -108,7 +108,7 @@ export function apiUserId(user: string): string {
 export const USAGE_LOG = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "APGReportCenter", "ats-reviewer-usage.jsonl");
 
 export async function logUsage(event: Record<string, unknown>): Promise<void> {
-  // Also to the shared usage folder on T:, with the other builders (see lib/usage/usageLog.ts).
+  // Also to the usage log, with the other builders (see lib/usage/usageLog.ts).
   const { event: name, ...rest } = event;
   recordUsage("ATS Report Reviewer", String(name ?? "event"), rest);
   try {

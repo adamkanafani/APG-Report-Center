@@ -3,7 +3,8 @@ import { notFound } from "next/navigation";
 import { HomeShell } from "../HomeShell";
 import { readAllUsage, SHARED_USAGE_DIR, type UsageLine } from "@/lib/usage/usageLog";
 
-// Who is using which builder: read from the shared usage folder on T: every time it's opened.
+// Who is using which builder: read from this PC's usage queue (and the shared usage folder, once
+// one is set) every time it's opened.
 // Not linked from the home screen; open /usage directly. Only works on the owner's PC.
 
 const fmt = (iso: string) =>
@@ -42,9 +43,12 @@ export default async function UsagePage() {
     <HomeShell subtitle="Who's using the report builders" back={{ href: "/", label: "Report Center" }} wide>
       <div className="usage">
         {!reachable ? (
-          <p>Can&apos;t reach the usage folder ({SHARED_USAGE_DIR}). Is T: connected?</p>
+          <p>Can&apos;t reach the usage folder ({SHARED_USAGE_DIR}).</p>
         ) : lines.length === 0 ? (
-          <p>Nothing recorded yet. Entries show up here once someone opens a job in a builder.</p>
+          <p>
+            Nothing recorded yet{SHARED_USAGE_DIR ? "" : " on this computer"}.
+            {SHARED_USAGE_DIR ? "" : " There's no shared usage folder yet, so each person's entries stay on their own PC for now."}
+          </p>
         ) : (
           <>
             <h2>By person</h2>
@@ -102,7 +106,10 @@ export default async function UsagePage() {
               </tbody>
             </table></div>
             <p className="usage-note">
-              {lines.length} entries from {SHARED_USAGE_DIR}. Each person&apos;s app writes its own file there; nothing from the reports themselves is recorded.
+              {SHARED_USAGE_DIR
+                ? `${lines.length} entries from ${SHARED_USAGE_DIR} and this computer. Each person's app writes its own file there;`
+                : `${lines.length} entries from this computer only. There's no shared usage folder yet, so other people's entries stay on their own PCs for now;`}{" "}
+              nothing from the reports themselves is recorded.
             </p>
           </>
         )}

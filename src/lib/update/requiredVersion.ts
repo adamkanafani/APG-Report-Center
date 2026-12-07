@@ -9,4 +9,4 @@
  *
  * Keep this line's format: the check reads the number with a simple pattern.
  */
-export const REQUIRED_VERSION = 1;
+export const REQUIRED_VERSION = 2;

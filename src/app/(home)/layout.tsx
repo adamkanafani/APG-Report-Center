@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { UpdateGate } from "@/components/UpdateGate";
 // The home screens share the builders' look (backdrop, logo, option buttons).
 import "../(vanes-nozzles)/globals.css";
 import "./home.css";
@@ -22,7 +23,10 @@ export const metadata: Metadata = {
 export default function HomeLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`}>
-      <body>{children}</body>
+      <body>
+        {children}
+        <UpdateGate />
+      </body>
     </html>
   );
 }

@@ -360,3 +360,27 @@
 .usage-filters label { display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.78rem; font-weight: 600; color: #4a5768; }
 .usage-filters select { font: inherit; font-size: 0.85rem; font-weight: 400; color: #1a2433; padding: 0.3rem 0.45rem; border: 1px solid #c5ced9; border-radius: 6px; background: #fff; min-width: 12rem; }
 .usage-filters button { font: inherit; font-size: 0.82rem; color: #1a2433; padding: 0.32rem 0.7rem; border: 1px solid #c5ced9; border-radius: 6px; background: #f3f6f9; cursor: pointer; }
+.usage-filters .usage-export { margin-left: auto; font-size: 0.82rem; color: #1b64be; text-decoration: underline; align-self: center; }
+.usage-tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid #dde3ea; margin: 0 0 0.9rem; }
+.usage-tabs a { padding: 0.45rem 0.9rem; font-size: 0.9rem; font-weight: 600; color: #5a6676; text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.usage-tabs a[aria-current="page"] { color: #1a2433; border-bottom-color: #257de0; }
+.usage-sub { font-size: 0.82rem; color: #5a6676; margin: 0.25rem 0 0.5rem; }
+.usage-dim { color: #8a95a3; }
+.usage-roster-settings { font-size: 0.82rem; margin: 0 0 0.75rem; }
+.usage-roster-settings summary { cursor: pointer; color: #1b64be; }
+.usage-roster-fields { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 0.5rem 0; }
+.usage-roster-fields label { display: flex; flex-direction: column; gap: 0.25rem; flex: 1 1 16rem; font-weight: 600; color: #4a5768; }
+.usage-roster-fields textarea { font: inherit; font-weight: 400; padding: 0.35rem 0.45rem; border: 1px solid #c5ced9; border-radius: 6px; resize: vertical; }
+.usage-roster-settings button { font: inherit; color: #1a2433; padding: 0.3rem 0.8rem; border: 1px solid #c5ced9; border-radius: 6px; background: #f3f6f9; cursor: pointer; }
+.usage-roster-msg { margin-left: 0.6rem; color: #5a6676; }
+.usage-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: 0.75rem; margin: 0.5rem 0 1rem; }
+.usage-kpi { border: 1px solid #dde3ea; border-radius: 10px; padding: 0.7rem 0.85rem; }
+.usage-kpi-value { font-size: 1.6rem; font-weight: 700; color: #1a2433; line-height: 1.1; }
+.usage-kpi-label { font-size: 0.8rem; color: #4a5768; margin-top: 0.2rem; }
+.usage-kpi-note { font-size: 0.72rem; color: #8a95a3; }
+.usage-svg { width: 100%; height: auto; display: block; margin: 0.25rem 0 0.5rem; }
+.usage-svg .usage-mark:hover path { opacity: 0.85; }
+.usage-legend { display: flex; flex-wrap: wrap; gap: 0.35rem 1rem; font-size: 0.8rem; color: #1a2433; margin: 0.25rem 0 0.5rem; }
+.usage-legend span { display: inline-flex; align-items: center; gap: 0.35rem; }
+.usage-legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.usage-empty { font-size: 0.85rem; color: #5a6676; }

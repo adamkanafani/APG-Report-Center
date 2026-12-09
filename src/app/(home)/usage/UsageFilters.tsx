@@ -1,40 +1,46 @@
 "use client";
 
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
-/** Builder and part dropdowns for /usage. Choosing one reloads the page with ?builder=&part=. */
-export function UsageFilters({ builders, parts, builder, part }: { builders: string[]; parts: string[]; builder: string; part: string }) {
+type Field = { name: string; label: string; allLabel: string; options: { value: string; label: string }[] };
+
+/** The dropdowns above both usage tabs. Choosing one reloads the page with the new filter in the address. */
+export function UsageFilters({ fields, exportHref }: { fields: Field[]; exportHref: string }) {
   const router = useRouter();
   const pathname = usePathname();
-  const go = (next: { builder: string; part: string }) => {
-    const q = new URLSearchParams();
-    if (next.builder) q.set("builder", next.builder);
-    if (next.part) q.set("part", next.part);
+  const params = useSearchParams();
+  const names = fields.map((f) => f.name);
+  const set = (changes: Record<string, string>) => {
+    const q = new URLSearchParams(params.toString());
+    for (const [k, v] of Object.entries(changes)) {
+      if (v) q.set(k, v);
+      else q.delete(k);
+    }
     router.replace(q.size ? `${pathname}?${q}` : pathname, { scroll: false });
   };
+  const anySet = names.some((n) => params.get(n));
   return (
     <div className="usage-filters">
-      <label>
-        Builder
-        <select value={builder} onChange={(e) => go({ builder: e.target.value, part: "" })}>
-          <option value="">All builders</option>
-          {builders.map((b) => (
-            <option key={b} value={b}>{b}</option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Part
-        <select value={part} onChange={(e) => go({ builder, part: e.target.value })} disabled={parts.length === 0}>
-          <option value="">All parts</option>
-          {parts.map((p) => (
-            <option key={p} value={p}>{p}</option>
-          ))}
-        </select>
-      </label>
-      {(builder || part) && (
-        <button type="button" onClick={() => go({ builder: "", part: "" })}>Clear</button>
+      {fields.map((f) => (
+        <label key={f.name}>
+          {f.label}
+          <select
+            value={params.get(f.name) ?? ""}
+            disabled={f.options.length === 0}
+            // A new builder can make the chosen part meaningless, so it resets the part.
+            onChange={(e) => set(f.name === "builder" ? { builder: e.target.value, part: "" } : { [f.name]: e.target.value })}
+          >
+            <option value="">{f.allLabel}</option>
+            {f.options.map((o) => (
+              <option key={o.value} value={o.value}>{o.label}</option>
+            ))}
+          </select>
+        </label>
+      ))}
+      {anySet && (
+        <button type="button" onClick={() => set(Object.fromEntries(names.map((n) => [n, ""])))}>Clear</button>
       )}
+      <a className="usage-export" href={exportHref}>Download spreadsheet</a>
     </div>
   );
 }

@@ -12,6 +12,15 @@ const CHECK_EVERY_MS = 5 * 60 * 1000;
 export function UpdateGate() {
   const [required, setRequired] = useState(false);
 
+  // Once per browser session: note in the usage log that the app was opened (see api/usage/opened).
+  useEffect(() => {
+    try {
+      if (location.pathname.startsWith("/usage") || sessionStorage.getItem("apg-opened")) return;
+      sessionStorage.setItem("apg-opened", "1");
+      void fetch("/api/usage/opened", { method: "POST", body: JSON.stringify({ page: location.pathname }), keepalive: true }).catch(() => {});
+    } catch {}
+  }, []);
+
   useEffect(() => {
     let stopped = false;
     const check = async () => {

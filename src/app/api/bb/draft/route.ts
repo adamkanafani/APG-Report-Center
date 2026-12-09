@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { jobNumberOf, recordUsage, repairContext } from "@/lib/usage/usageLog";
+import { jobNumberOf, recordError, recordUsage, repairContext } from "@/lib/usage/usageLog";
 import { scanJobFolder } from "@/bucketsBlades/lib/ingest/scanJobFolder";
 import { resolveReportTemplate } from "@/bucketsBlades/lib/report-templates";
 import { updateSectionState, loadJobState } from "@/bucketsBlades/lib/state/jobState";
@@ -90,6 +90,8 @@ export async function POST(request: NextRequest) {
     recordUsage(builder, instruction ? "revised section" : "drafted section", { part, jobNumber: jobNumberOf(jobRoot), section: sectionId });
     return NextResponse.json({ content, selectedPhotoPaths, state: newState.sections[sectionId] });
   } catch (err) {
+    const ctx = repairContext(request.headers.get("referer"), "Buckets & Blades");
+    recordError(ctx.builder, "drafting section", err, { part: ctx.part, jobNumber: jobNumberOf(jobRoot), section: sectionId });
     return NextResponse.json({ error: err instanceof Error ? err.message : "Draft generation failed" }, { status: 500 });
   }
 }

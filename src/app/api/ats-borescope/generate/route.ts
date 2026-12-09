@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { jobNumberOf, recordUsage } from "@/lib/usage/usageLog";
+import { jobNumberOf, recordError, recordUsage } from "@/lib/usage/usageLog";
 import { saveDocx } from "@/atsBorescope/lib/docx/zip";
 import { assembleReport } from "@/atsBorescope/lib/docx/templateAssembler";
 import type { PhotosSection } from "@/atsBorescope/lib/docx/photosSectionMap";
@@ -48,6 +48,7 @@ export async function POST(request: NextRequest) {
       },
     });
   } catch (err) {
+    recordError("ATS Borescope", "generating report", err, { jobNumber: jobNumberOf(session.rawName) });
     console.error("generate failed:", err);
     return NextResponse.json({ error: err instanceof Error ? err.message : "Generation failed" }, { status: 500 });
   }

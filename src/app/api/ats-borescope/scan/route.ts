@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { jobNumberOf, recordUsage } from "@/lib/usage/usageLog";
+import { jobNumberOf, recordError, recordUsage } from "@/lib/usage/usageLog";
 import { promises as fs } from "fs";
 import { loadDocx } from "@/atsBorescope/lib/docx/zip";
 import { parseRawMdiPhotoUnits } from "@/atsBorescope/lib/docx/rawMdiParser";
@@ -68,6 +68,7 @@ export async function POST(request: NextRequest) {
       photosSubsections,
     });
   } catch (err) {
+    recordError("ATS Borescope", "scanning raw file", err, { jobNumber: jobNumberOf(rawPath) });
     console.error("scan failed:", err);
     return NextResponse.json({ error: err instanceof Error ? err.message : "Scan failed" }, { status: 500 });
   }

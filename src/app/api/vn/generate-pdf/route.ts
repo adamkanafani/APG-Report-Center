@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { jobNumberOf, recordUsage, repairContext } from "@/lib/usage/usageLog";
+import { jobNumberOf, recordError, recordUsage, repairContext } from "@/lib/usage/usageLog";
 import { generateReportPdf } from "@/lib/pdf/generateReport";
 
 export async function POST(request: NextRequest) {
@@ -20,6 +20,8 @@ export async function POST(request: NextRequest) {
       },
     });
   } catch (err) {
+    const ctx = repairContext(request.headers.get("referer"), "Vanes & Nozzles");
+    recordError(ctx.builder, "generating report", err, { part: ctx.part, jobNumber: jobNumberOf(jobRoot) });
     console.error("generate-pdf failed:", err);
     return NextResponse.json({ error: err instanceof Error ? err.message : "PDF generation failed" }, { status: 500 });
   }

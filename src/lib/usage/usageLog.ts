@@ -1,10 +1,11 @@
 import { constants, createCipheriv, createDecipheriv, createHash, createPrivateKey, privateDecrypt, publicEncrypt, randomBytes } from "crypto";
-import { promises as fs } from "fs";
+import { readFileSync, promises as fs } from "fs";
 import os from "os";
 import path from "path";
 import { REPAIR_PARTS } from "../repairParts";
 import { fullNamesFor, myFullName } from "./fullName";
 import { appendRemote, readRemote } from "./githubSink";
+import { REQUIRED_VERSION } from "../update/requiredVersion";
 
 /**
  * Who is using which builder, so we can see who has picked the app up and who hasn't.
@@ -27,7 +28,7 @@ import { appendRemote, readRemote } from "./githubSink";
 /** Where the log ends up, for the usage page. */
 export const USAGE_HOME = "the private APG-Usage repo on GitHub";
 
-const LOCAL_DIR = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "APGReportCenter");
+export const LOCAL_DIR = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"), "APGReportCenter");
 const PENDING = path.join(LOCAL_DIR, "usage-pending.jsonl");
 const SENDING = path.join(LOCAL_DIR, "usage-sending.jsonl");
 const PRIVATE_KEY_FILE = path.join(LOCAL_DIR, "usage-private-key.pem");
@@ -35,6 +36,7 @@ const SHARED_TIMEOUT_MS = 30_000;
 const RETRY_AFTER_MS = 5 * 60 * 1000;
 
 export type Builder =
+  | "Report Center"
   | "Turbine & Compressor"
   | "Combustion"
   | "Buckets & Blades"
@@ -101,6 +103,13 @@ export function jobNumberOf(jobRoot: string | undefined): string | undefined {
   return undefined;
 }
 
+/** Which build this copy is running: the required-update number plus the git commit it was built from. */
+let commit: string | undefined;
+try {
+  commit = readFileSync(path.join(process.cwd(), ".next", "APG_COMMIT"), "utf8").trim().slice(0, 7) || undefined;
+} catch {}
+export const APP_VERSION = commit ? `v${REQUIRED_VERSION} (${commit})` : `v${REQUIRED_VERSION}`;
+
 let sending = false;
 let lastFailure = 0;
 let chain: Promise<void> = Promise.resolve();
@@ -118,7 +127,7 @@ export function recordUsage(builder: Builder, event: string, fields: Record<stri
       const fullName = await myFullName();
       let line: string;
       try {
-        line = sealLine({ time, windowsUser: user, fullName, computer: os.hostname(), builder, event, ...fields }) + "\n";
+        line = sealLine({ time, windowsUser: user, fullName, computer: os.hostname(), appVersion: APP_VERSION, builder, event, ...fields }) + "\n";
       } catch (err) {
         console.error("Couldn't seal a usage line:", err);
         return;
@@ -128,6 +137,12 @@ export function recordUsage(builder: Builder, event: string, fields: Record<stri
     })
     .catch((err) => console.error("Couldn't queue a usage line:", err))
     .then(() => void flush());
+}
+
+/** Record something that failed for the person (a scan, a report, a draft), with a short reason. */
+export function recordError(builder: Builder, step: string, err: unknown, fields: Record<string, unknown> = {}): void {
+  const message = (err instanceof Error ? err.message : String(err ?? "")).replace(/\s+/g, " ").slice(0, 200);
+  recordUsage(builder, "error", { step, message, ...fields });
 }
 
 /** Move queued lines up to GitHub. Exported for tests; resolves when this try is done. */
@@ -181,6 +196,8 @@ export type UsageLine = {
   /** The person's full name: recorded with the line, or looked up when the page is read. */
   fullName?: string;
   computer: string;
+  /** Which build recorded the line ("v2 (8b1fe76)"); missing on lines from before it was recorded. */
+  appVersion?: string;
   builder: string;
   event: string;
   jobNumber?: string;
@@ -193,7 +210,7 @@ export type UsageLine = {
  * key, and then nothing is read at all. `reachable` is false when GitHub couldn't be read (the
  * page then shows only this PC's queue).
  */
-export async function readAllUsage(): Promise<{ lines: UsageLine[]; reachable: boolean; allowed: boolean }> {
+async function loadPrivateKey(): Promise<ReturnType<typeof createPrivateKey> | undefined> {
   // The usual place, then the same folder found from the home folder (in case this process's
   // LOCALAPPDATA points somewhere else), then APG_USAGE_KEY if set.
   const candidates = [...new Set([
@@ -214,8 +231,18 @@ export async function readAllUsage(): Promise<{ lines: UsageLine[]; reachable: b
   if (!privateKey) {
     // Only in this PC's own server window; the page itself still just says "not found".
     console.error(`/usage: no usage key found (LOCALAPPDATA=${process.env.LOCALAPPDATA ?? "(not set)"}).\n  ${tried.join("\n  ")}`);
-    return { lines: [], reachable: false, allowed: false };
   }
+  return privateKey;
+}
+
+/** Is this the owner's PC (the one holding the usage log's private key)? */
+export async function canReadUsage(): Promise<boolean> {
+  return Boolean(await loadPrivateKey());
+}
+
+export async function readAllUsage(): Promise<{ lines: UsageLine[]; reachable: boolean; allowed: boolean }> {
+  const privateKey = await loadPrivateKey();
+  if (!privateKey) return { lines: [], reachable: false, allowed: false };
   // Everyone's uploaded lines from GitHub, plus this PC's own queue (lines not uploaded yet).
   const texts: string[] = [];
   let reachable = true;

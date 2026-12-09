@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { jobNumberOf, recordUsage, repairContext } from "@/lib/usage/usageLog";
+import { jobNumberOf, recordError, recordUsage, repairContext } from "@/lib/usage/usageLog";
 import { scanJobFolder } from "@/bucketsBlades/lib/ingest/scanJobFolder";
 import { resolveReportTemplate } from "@/bucketsBlades/lib/report-templates";
 import { loadJobState, saveJobState, applySectionOrder, ensureReportStartDate } from "@/bucketsBlades/lib/state/jobState";
@@ -78,6 +78,8 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ ...scanResult, sections: orderedSections, sectionOrder: state.sectionOrder });
   } catch (err) {
+    const ctx = repairContext(request.headers.get("referer"), "Buckets & Blades");
+    recordError(ctx.builder, "opening job", err, { part: ctx.part, jobNumber: jobNumberOf(jobRoot) });
     return NextResponse.json({ error: err instanceof Error ? err.message : "Scan failed" }, { status: 500 });
   }
 }

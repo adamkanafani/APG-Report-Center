@@ -3,6 +3,7 @@ import { promises as fs } from "fs";
 import os from "os";
 import path from "path";
 import { REPAIR_PARTS } from "../repairParts";
+import { fullNamesFor, myFullName } from "./fullName";
 import { appendRemote, readRemote } from "./githubSink";
 
 /**
@@ -110,16 +111,18 @@ export function recordUsage(builder: Builder, event: string, fields: Record<stri
   try {
     user = os.userInfo().username;
   } catch {}
-  let line: string;
-  try {
-    line = sealLine({ time: new Date().toISOString(), windowsUser: user, computer: os.hostname(), builder, event, ...fields }) + "\n";
-  } catch (err) {
-    console.error("Couldn't seal a usage line:", err);
-    return;
-  }
+  const time = new Date().toISOString();
   // Local appends run one after another so lines never interleave.
   chain = chain
     .then(async () => {
+      const fullName = await myFullName();
+      let line: string;
+      try {
+        line = sealLine({ time, windowsUser: user, fullName, computer: os.hostname(), builder, event, ...fields }) + "\n";
+      } catch (err) {
+        console.error("Couldn't seal a usage line:", err);
+        return;
+      }
       await fs.mkdir(LOCAL_DIR, { recursive: true });
       await fs.appendFile(PENDING, line);
     })
@@ -175,6 +178,8 @@ export async function flush(force = false): Promise<void> {
 export type UsageLine = {
   time: string;
   windowsUser: string;
+  /** The person's full name: recorded with the line, or looked up when the page is read. */
+  fullName?: string;
   computer: string;
   builder: string;
   event: string;
@@ -232,5 +237,11 @@ export async function readAllUsage(): Promise<{ lines: UsageLine[]; reachable: b
     }
   }
   lines.sort((a, b) => (a.time < b.time ? 1 : -1));
+  // Older lines (and anyone off the domain) have no full name: ask the company directory.
+  const missing = lines.filter((l) => !l.fullName && l.windowsUser).map((l) => l.windowsUser);
+  if (missing.length) {
+    const names = await fullNamesFor(missing);
+    for (const l of lines) if (!l.fullName) l.fullName = names.get((l.windowsUser || "").toLowerCase());
+  }
   return { lines, reachable, allowed: true };
 }

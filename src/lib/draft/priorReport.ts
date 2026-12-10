@@ -501,6 +501,17 @@ function sectionMarkup(slides: DeckSlide[], title: RegExp): string | undefined {
           lines.push(t);
           continue;
         }
+        // The summary's lead-in sentences ("Parts were identified and processed for:", the list of
+        // work under it, "The results are as follows:") are plain lines in their reports, not bullets.
+        if (/^parts were (identified|processed)/i.test(t) || (prev && /processed for:$/i.test(prev) && !isHeading(p))) {
+          lines.push(t);
+          continue;
+        }
+        if (/^the results are as follows/i.test(t)) {
+          if (lines.length > 0 && lines[lines.length - 1] !== "") lines.push("");
+          lines.push(t);
+          continue;
+        }
         if (/(was|were) received|^apg (recommends|performed)|^note:/i.test(t)) {
           if (lines.length > 0 && lines[lines.length - 1] !== "") lines.push("");
           lines.push(t);

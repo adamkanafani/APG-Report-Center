@@ -1,4 +1,8 @@
 import { promises as fs } from "fs";
+import { execFile } from "child_process";
+import crypto from "crypto";
+import os from "os";
+import path from "path";
 import JSZip from "jszip";
 import { COMBUSTION_PART } from "../ingest/jobMetadata";
 import type { JobScanResult, SectionScanResult } from "../ingest/scanJobFolder";
@@ -109,10 +113,14 @@ const logoCache = new Map<string, Promise<string | null>>();
 /** The customer's logo off their deck's cover master: a picture in the top-right corner. */
 async function logoFromDeck(file: string): Promise<string | null> {
   const zip = await JSZip.loadAsync(await fs.readFile(toLongPath(file)));
-  const masters = Object.keys(zip.files).filter((n) => /^ppt\/slideMasters\/slideMaster\d+\.xml$/.test(n)).sort();
+  // The master first; then its layouts and the first slides -- a logo saved as a Windows metafile
+  // (.emf, which Chrome can't draw) is often repeated there as a picture it can.
+  const parts = Object.keys(zip.files).filter((n) => /^ppt\/(slideMasters\/slideMaster|slideLayouts\/slideLayout|slides\/slide)\d+\.xml$/.test(n));
+  const rank = (n: string) => (n.includes("slideMasters") ? 0 : n.includes("slideLayouts") ? 1 : 2) * 1000 + Number(n.match(/(\d+)\.xml$/)![1]);
+  const masters = parts.sort((a, b) => rank(a) - rank(b)).filter((n) => !n.includes("/slides/") || rank(n) <= 2003);
   for (const master of masters) {
     const xml = (await zip.file(master)?.async("string")) ?? "";
-    const rels = (await zip.file(master.replace("slideMasters/", "slideMasters/_rels/") + ".rels")?.async("string")) ?? "";
+    const rels = (await zip.file(master.replace(/\/([^/]+)$/, "/_rels/$1") + ".rels")?.async("string")) ?? "";
     for (const pic of xml.match(/<p:pic\b[\s\S]*?<\/p:pic>/g) ?? []) {
       const embed = pic.match(/r:embed="([^"]+)"/)?.[1];
       const off = pic.match(/<a:off x="(-?\d+)" y="(-?\d+)"\s*\/>\s*<a:ext cx="(\d+)" cy="(\d+)"/);
@@ -123,12 +131,44 @@ async function logoFromDeck(file: string): Promise<string | null> {
       if (!target) continue;
       const name = target.replace(/^\.\.\//, "ppt/");
       const ext = name.split(".").pop()!.toLowerCase();
-      const mime = ext === "png" ? "image/png" : ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "gif" ? "image/gif" : null;
+      const mime = ext === "png" ? "image/png" : ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "gif" ? "image/gif" : ext === "svg" ? "image/svg+xml" : null;
       const data = mime ? await zip.file(name)?.async("base64") : undefined;
       if (mime && data) return `data:${mime};base64,${data}`;
+      if (ext === "emf" || ext === "wmf") {
+        const bytes = await zip.file(name)?.async("nodebuffer");
+        const png = bytes ? await metafileToPng(bytes, ext, Number(off[3]) / 12700, Number(off[4]) / 12700).catch(() => null) : null;
+        if (png) return `data:image/png;base64,${png.toString("base64")}`;
+      }
     }
   }
   return null;
+}
+
+/** A Windows metafile logo (Chrome can't draw .emf/.wmf) drawn to a PNG by Windows itself, at 4x
+ * its size on the slide so it prints sharp. */
+async function metafileToPng(bytes: Buffer, ext: string, wPt: number, hPt: number): Promise<Buffer | null> {
+  if (process.platform !== "win32") return null;
+  const dir = path.join(os.tmpdir(), "VNReportApp-logos");
+  await fs.mkdir(dir, { recursive: true });
+  const base = path.join(dir, crypto.createHash("sha256").update(bytes).digest("hex").slice(0, 16));
+  const cached = await fs.readFile(`${base}.png`).catch(() => null);
+  if (cached) return cached;
+  await fs.writeFile(`${base}.${ext}`, bytes);
+  const [w, h] = [Math.max(1, Math.round(wPt * 4)), Math.max(1, Math.round(hPt * 4))];
+  const script = [
+    "Add-Type -AssemblyName System.Drawing",
+    `$m = [System.Drawing.Image]::FromFile('${base}.${ext}')`,
+    `$b = New-Object System.Drawing.Bitmap ${w}, ${h}`,
+    "$g = [System.Drawing.Graphics]::FromImage($b)",
+    "$g.SmoothingMode = 'HighQuality'; $g.InterpolationMode = 'HighQualityBicubic'; $g.Clear([System.Drawing.Color]::Transparent)",
+    `$g.DrawImage($m, 0, 0, ${w}, ${h})`,
+    `$b.Save('${base}.png', [System.Drawing.Imaging.ImageFormat]::Png)`,
+    "$g.Dispose(); $b.Dispose(); $m.Dispose()",
+  ].join("; ");
+  await new Promise<void>((resolve, reject) =>
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 30_000, windowsHide: true }, (e) => (e ? reject(e) : resolve()))
+  );
+  return fs.readFile(`${base}.png`).catch(() => null);
 }
 
 /** The customer's logo for this job, from their last report with us (or this job's own deck),

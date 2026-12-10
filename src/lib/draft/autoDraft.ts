@@ -205,12 +205,19 @@ const ownLabel = (own: PriorDraft) => `this job's I&A report (${path.basename(ow
  * line under it ("21063 Calpine- F7FA Combustion Caps"); this job's goes there instead. */
 function withThisJob(text: string, scan: JobScanResult): string {
   const lines = text.split("\n");
-  const i = lines.findIndex((l) => /^apg recommends .*job:$/i.test(l.trim()));
   const m = scan.metadata;
-  if (i !== -1 && /^(- )?\d{5}\b/.test(lines[i + 1] ?? "") && m.jobNumber) {
-    lines[i + 1] = [m.jobNumber, [m.customer, m.part].filter(Boolean).join("- ")].filter(Boolean).join(" ");
+  if (!m.jobNumber) return text;
+  const thisJob = [m.customer, m.part].filter(Boolean).join("- ");
+  const i = lines.findIndex((l) => /^apg recommends .*job:$/i.test(l.trim()));
+  if (i !== -1 && /^(- )?\d{5}\b/.test(lines[i + 1] ?? "")) {
+    lines[i + 1] = [m.jobNumber, thisJob].filter(Boolean).join(" ");
+    return lines.join("\n");
   }
-  return lines.join("\n");
+  // On the same line: "APG recommends the following repairs to APG job: 20555- Watson Cogen- F7EA
+  // Crossfire tubes." -- the prior job's number and name, swapped for this job's.
+  return lines
+    .map((l) => l.replace(/^(apg recommends .*?job\s*[#:]?\s*)\d{5}\b.*?([.:]?)$/i, (_, lead: string, end: string) => `${lead}${[m.jobNumber, thisJob].filter(Boolean).join("- ")}${end}`))
+    .join("\n");
 }
 
 /** Engineering Summary: the last same-product report's wording with this job's values swapped in,

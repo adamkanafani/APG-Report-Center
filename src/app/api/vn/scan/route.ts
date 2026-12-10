@@ -5,6 +5,7 @@ import { templateForJob } from "@/lib/report-templates/forJob";
 import { loadJobState, mutateJobState, applySectionOrder, ensureReportStartDate, sectionOrderFor } from "@/lib/state/jobState";
 import { warmBrowser } from "@/lib/pdf/htmlToPdf";
 import { autoDraftJob } from "@/lib/draft/autoDraft";
+import { combustionOrder, combustionTitle, isCombustion } from "@/lib/pdf/combustionStyle";
 
 export async function POST(request: NextRequest) {
   const body = await request.json();
@@ -92,7 +93,14 @@ export async function POST(request: NextRequest) {
     // this same sectionOrder to its own scan of the job folder), the generated report's own page
     // order -- see JobState.sectionOrder's own comment.
     const sectionOrder = sectionOrderFor(state, scanResult.reportType);
-    const orderedSections = applySectionOrder(sections, sectionOrder);
+    let orderedSections = applySectionOrder(sections, sectionOrder);
+    // Combustion: the sidebar shows the blocks the way their report prints them (combustionStyle.ts)
+    // -- their names and order, unless the tech rep renamed or reordered them.
+    if (isCombustion(scanResult)) {
+      if (!sectionOrder?.length) orderedSections = combustionOrder(orderedSections);
+      const renamed = state.sectionTitles?.[scanResult.reportType];
+      orderedSections = orderedSections.map((s) => ({ ...s, title: combustionTitle(s, renamed) }));
+    }
 
     return NextResponse.json({ ...scanResult, sections: orderedSections, sectionOrder });
   } catch (err) {

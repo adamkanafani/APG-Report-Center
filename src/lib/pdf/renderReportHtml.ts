@@ -11,7 +11,7 @@ import { COVER_FIELD_ORDER } from "../ingest/jobMetadata";
 import { applySectionOrder, sectionOrderFor, type JobState, type SectionState } from "../state/jobState";
 import { effectiveMultiSelection, isExcluded } from "../state/selection";
 import { excelExhibitToPdf } from "./excelExhibit";
-import { groupPhotos, photoPages, photoPick, photoSlots } from "./photoGroups";
+import { groupPhotos, photoGroupOf, photoPages, photoPick, photoSlots } from "./photoGroups";
 import { applyTableEdits, type ParsedTable } from "../ingest/parsers/types";
 
 // APG's real letterhead colors, sampled directly from a completed report (Job #20443): a short
@@ -207,7 +207,13 @@ async function renderPhotoPages(
   reportType: string,
   comb?: { customer: string | null }
 ): Promise<string> {
-  const paths = photoPick(section, sectionState, reportType);
+  let paths = photoPick(section, sectionState, reportType);
+  // An I&A shows the parts as they came in: on a job already through repair, the shop's in-process
+  // and final photos sit in the same folders, and the automatic pick would print them too. Left out
+  // unless the tech rep picked them for this report themselves.
+  if (comb && !/repair|final/i.test(reportType) && !sectionState?.selectedPhotoPathsByReport?.ia) {
+    paths = paths.filter((p) => !/final|in-?process/i.test(photoGroupOf(p).label));
+  }
   if (paths.length === 0) return `<section class="report-page">${pageHeader(section.title, logo)}<p class="missing">No photos selected.</p></section>`;
   // Combustion: their page titles ("Incoming Photos" / "Inspection Photos") at the 20pt of every
   // other page, not one run per shop folder.
@@ -522,10 +528,13 @@ export function coverPlacement(page1: CoverRows, page2: CoverRows, L: CoverLayou
   };
 }
 
+/** The component-details page's rows (everything after Tech Rep in COVER_FIELD_ORDER). */
+const DETAIL_KEYS = new Set(["detailsCustomer", "turbineModel", "component", "serialNumbers", "partNumbers", "quantity", "material", "coating", "priorRepair", "hours", "starts", "boxes"]);
+
 export function coverPages(
   scan: JobScanResult,
   state: JobState,
-  options?: { keepBlankStandard?: boolean }
+  options?: { keepBlankStandard?: boolean; splitAtDetails?: boolean }
 ): { page1: Array<{ label: string; value: string }>; page2: Array<{ label: string; value: string }> } {
   const coverState = state.sections["cover"];
   const coverOverrides = coverState?.fields ?? {};
@@ -575,7 +584,13 @@ export function coverPages(
     .filter(({ key, standard }) => !standard || !coverState?.fieldLabelsExact || key in coverState.fieldLabelsExact || coverOverrides[key] !== undefined || key === "jobNumber" || key === "date");
   // The cover always breaks to the component-details page right after Tech Rep (anchored to the
   // field's key, so it holds if Tech Rep is dragged elsewhere); one page when Tech Rep is blank.
-  const techRepIndex = ordered.findIndex((f) => f.key === "techRep");
+  let techRepIndex = ordered.findIndex((f) => f.key === "techRep");
+  // Combustion covers always put the component details on page 2, Tech Rep filled in or not -- a
+  // job not yet opened by its tech rep otherwise ran every row down page 1 and off its foot.
+  if (techRepIndex === -1 && options?.splitAtDetails) {
+    const firstDetail = ordered.findIndex((f) => DETAIL_KEYS.has(f.key));
+    if (firstDetail > 0) techRepIndex = firstDetail - 1;
+  }
   const strip = (fields: typeof ordered) => fields.map(({ label, value }) => ({ label, value }));
   return techRepIndex === -1
     ? { page1: strip(ordered), page2: [] }
@@ -700,7 +715,7 @@ export async function renderReportSegments(scanIn: JobScanResult, state: JobStat
 
   // Cover page: APG's usual look — a large centered logo, the report title, and a left-aligned
   // label/value list; the component-details rows on a second page.
-  const { page1, page2 } = coverPages(scan, state);
+  const { page1, page2 } = coverPages(scan, state, { splitAtDetails: comb });
   const coverRowsHtml = (fields: Array<{ label: string; value: string }>) =>
     fields.map(({ label, value }) => `<div class="cover-row"><span class="cover-label">${escapeHtml(label)}</span><span class="cover-value">${escapeHtml(value)}</span></div>`).join("");
   // Laid out the way this author's own covers are (measured off their last report -- see

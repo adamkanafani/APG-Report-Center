@@ -66,5 +66,7 @@ export function inlineHtml(text: string): string {
 /** A short line ending in a colon is a subheading ("Dimensional:") -- see renderNarrative. */
 export function isHeadingLine(line: string): boolean {
   const plain = stripInline(line).trim();
+  // Lead-in sentences that end in a colon aren't headings ("The results are as follows:").
+  if (/^(the results are as follows|parts were (identified|processed)|apg recommends)/i.test(plain)) return false;
   return plain.endsWith(":") && plain.length <= 60;
 }

@@ -221,7 +221,7 @@ function FolderPicker({ onJobFolderChosen, onBack }: { onJobFolderChosen: (path:
   // Set on every explicit navigation, not just the two tab buttons, so "Up one level" out of a
   // This-PC-rooted path (e.g. up from T:\ to the drives list) still shows "This PC" highlighted
   // rather than silently reverting to "OneDrive".
-  const [source, setSource] = useState<"onedrive" | "thisPc">("onedrive");
+  const [source, setSource] = useState<"onedrive" | "thisPc">("thisPc");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -261,7 +261,8 @@ function FolderPicker({ onJobFolderChosen, onBack }: { onJobFolderChosen: (path:
     // Fetch-on-mount: `load` intentionally omitted from deps (stable enough for this one-shot
     // initial listing) and its setState calls happen after an await, not synchronously.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    load();
+    // Most tech reps work from the T: drive, so the picker opens on This PC.
+    load(DRIVES_ROOT);
   }, []);
 
   // Debounced so typing a full job number doesn't fire a recursive filesystem search per
@@ -319,11 +320,11 @@ function FolderPicker({ onJobFolderChosen, onBack }: { onJobFolderChosen: (path:
             folders) and This PC (any local or mapped network drive, e.g. a company T: drive)
             -- rather than only ever starting from one default location. */}
         <div className="folder-source-tabs">
-          <button className={`folder-source-tab ${source === "onedrive" ? "active" : ""}`} onClick={() => load()}>
-            ☁️ OneDrive
-          </button>
           <button className={`folder-source-tab ${source === "thisPc" ? "active" : ""}`} onClick={() => load(DRIVES_ROOT)}>
             💻 This PC
+          </button>
+          <button className={`folder-source-tab ${source === "onedrive" ? "active" : ""}`} onClick={() => load()}>
+            ☁️ OneDrive
           </button>
         </div>
         <p className="job-path">{isDriveList ? "This PC" : dir}</p>

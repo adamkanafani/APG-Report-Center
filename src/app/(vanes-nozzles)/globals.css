@@ -2355,3 +2355,50 @@ button.rt-button:hover:not(:disabled) {
   font-size: 11px;
   pointer-events: none;
 }
+
+/* File lists (pick one / tick several): hovering a row only tints it -- the preview below changes
+   when a file is clicked, not when the mouse passes over one, and the file being shown is outlined. */
+.attachment-candidate button.attachment-candidate-select:hover:not(:disabled),
+.attachment-candidate button.multi-candidate-name:hover:not(:disabled) {
+  background: #eef3fb;
+  color: #1a1a1a;
+  box-shadow: none;
+}
+.attachment-candidate.selected button.attachment-candidate-select:hover:not(:disabled) {
+  background: #e3f3e7;
+  color: #1a7431;
+}
+.attachment-candidate.viewing {
+  box-shadow: 0 0 0 2px #0b3d91;
+}
+.attachment-candidate button.attachment-candidate-view {
+  flex: none;
+  padding: 3px 10px;
+  margin-right: 4px;
+  border: 1px solid #b9cce8;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #0b3d91;
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: none;
+}
+.attachment-candidate button.attachment-candidate-view:hover:not(:disabled) {
+  background: #eef3fb;
+  color: #0b3d91;
+  box-shadow: none;
+}
+.attachment-candidate button.attachment-candidate-view[aria-pressed="true"] {
+  background: #0b3d91;
+  border-color: #0b3d91;
+  color: #ffffff;
+}
+.attachment-candidate button.multi-candidate-name {
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  padding: 4px 6px;
+  box-shadow: none;
+  cursor: pointer;
+}

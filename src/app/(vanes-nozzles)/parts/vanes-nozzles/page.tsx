@@ -947,7 +947,9 @@ function AttachAsIs({ jobRoot, section, onRefresh }: { jobRoot: string; section:
   // Keyed by section.id in SectionPanel above, so this remounts (and re-derives its initial
   // selection from `section`) whenever the reviewer switches sections — no sync effect needed.
   const [selected, setSelected] = useState<string | undefined>(section.state.selectedAttachmentPath ?? candidates[0]?.relativePath);
-  const [hovered, setHovered] = useState<string | undefined>(undefined);
+  // The file shown in the preview: the one last clicked, else the pick. Chosen by click, not by
+  // hovering -- moving the mouse down to the preview used to cross other files and swap it.
+  const [viewing, setViewing] = useState<string | undefined>(undefined);
   const [excluding, setExcluding] = useState<string | undefined>(undefined);
 
   const choose = async (relativePath: string) => {
@@ -974,7 +976,7 @@ function AttachAsIs({ jobRoot, section, onRefresh }: { jobRoot: string; section:
       });
       if (!res.ok) throw new Error("Failed to remove candidate");
       if (selected === relativePath) setSelected(undefined);
-      if (hovered === relativePath) setHovered(undefined);
+      if (viewing === relativePath) setViewing(undefined);
       onRefresh();
     } catch (e) {
       alert(e instanceof Error ? e.message : "Failed to remove candidate");
@@ -1031,34 +1033,40 @@ function AttachAsIs({ jobRoot, section, onRefresh }: { jobRoot: string; section:
     );
   }
 
-  // What the preview panel shows: whichever candidate the cursor is directly over, or (the vast
-  // majority of the time) your actual pick. Previously this fell back to nothing at all once the
-  // cursor left a candidate row, which meant moving the mouse down toward the preview itself --
-  // or anywhere else past the candidate list -- left the last-hovered row "stuck" as the preview,
-  // even though the cursor was no longer anywhere near it. Falling back to `selected` instead of
-  // `undefined`, and clearing `hovered` the moment the cursor leaves a given row (not just the
-  // whole picker), means the preview always reads as "what's actually selected" the instant
-  // you're not deliberately pointing at a different candidate to compare it.
-  const previewTarget = hovered ?? selected;
+  const previewTarget = viewing ?? selected;
 
   return (
     <div>
       <p className="section-reason">
         {candidates.length} files could be this section&apos;s real exhibit — pick which one is actually correct. Your pick is what gets attached
-        to the generated report. Hover a file to preview it.
+        to the generated report. Click View to see a file below.
       </p>
       <div className="attachment-picker">
         <div className="attachment-candidates">
           {candidates.map((f) => (
             <div
               key={f.relativePath}
-              className={`attachment-candidate ${selected === f.relativePath ? "selected" : ""}`}
-              onMouseEnter={() => setHovered(f.relativePath)}
-              onMouseLeave={() => setHovered(undefined)}
+              className={`attachment-candidate ${selected === f.relativePath ? "selected" : ""} ${previewTarget === f.relativePath ? "viewing" : ""}`}
             >
-              <button type="button" className="attachment-candidate-select" onClick={() => choose(f.relativePath)}>
+              <button
+                type="button"
+                className="attachment-candidate-select"
+                onClick={() => {
+                  setViewing(f.relativePath);
+                  void choose(f.relativePath);
+                }}
+              >
                 {selected === f.relativePath ? "✓ " : ""}
                 {f.relativePath}
+              </button>
+              <button
+                type="button"
+                className="attachment-candidate-view"
+                aria-pressed={previewTarget === f.relativePath}
+                onClick={() => setViewing(f.relativePath)}
+                title="Show this file below without picking it"
+              >
+                {previewTarget === f.relativePath ? "Showing" : "View"}
               </button>
               <button
                 type="button"
@@ -1095,7 +1103,9 @@ function MultiAttach({ jobRoot, section, onRefresh }: { jobRoot: string; section
   const candidates = section.matchedFiles;
   // Keyed by section.id in SectionPanel, so this remounts fresh on a section switch or rescan.
   const [selected, setSelected] = useState<string[]>(() => effectiveMultiSelection(section, section.state).map((f) => f.relativePath));
-  const [hovered, setHovered] = useState<string | undefined>(undefined);
+  // The file shown in the preview: the one last clicked, else the pick. Chosen by click, not by
+  // hovering -- moving the mouse down to the preview used to cross other files and swap it.
+  const [viewing, setViewing] = useState<string | undefined>(undefined);
   const [excluding, setExcluding] = useState<string | undefined>(undefined);
 
   const save = async (next: string[]) => {
@@ -1142,7 +1152,7 @@ function MultiAttach({ jobRoot, section, onRefresh }: { jobRoot: string; section
     ...selected.map((p) => candidates.find((f) => f.relativePath === p)).filter((f): f is JobFile => Boolean(f)),
     ...candidates.filter((f) => !selected.includes(f.relativePath)),
   ];
-  const previewTarget = hovered ?? selected[0];
+  const previewTarget = viewing ?? selected[0];
   // Every exhibit block takes hand-added files -- and a tech-rep-added section only has those.
   const upload = (MANUAL_ATTACHMENT_SECTIONS.has(section.id) || section.custom) && (
     <ManualAttachmentUpload
@@ -1163,7 +1173,7 @@ function MultiAttach({ jobRoot, section, onRefresh }: { jobRoot: string; section
       {candidates.length > 0 && (
         <>
           <p className="file-count">
-            {selected.length} of {candidates.length} file(s) will print, in this order. Hover a file to preview it.
+            {selected.length} of {candidates.length} file(s) will print, in this order. Click a file&apos;s name to see it below.
           </p>
           <div className="attachment-picker">
             <div className="attachment-candidates">
@@ -1173,19 +1183,23 @@ function MultiAttach({ jobRoot, section, onRefresh }: { jobRoot: string; section
                 return (
                   <div
                     key={f.relativePath}
-                    className={`attachment-candidate multi-candidate ${isOn ? "selected" : "unselected"}`}
-                    onMouseEnter={() => setHovered(f.relativePath)}
-                    onMouseLeave={() => setHovered(undefined)}
+                    className={`attachment-candidate multi-candidate ${isOn ? "selected" : "unselected"} ${previewTarget === f.relativePath ? "viewing" : ""}`}
                   >
                     <label className="multi-candidate-check">
                       <input type="checkbox" checked={isOn} onChange={() => toggle(f.relativePath)} />
                       <span className="multi-candidate-order">{isOn ? idx + 1 : ""}</span>
                     </label>
-                    <span className="multi-candidate-name" title={f.relativePath}>
+                    <button
+                      type="button"
+                      className="multi-candidate-name"
+                      aria-pressed={previewTarget === f.relativePath}
+                      onClick={() => setViewing(f.relativePath)}
+                      title={`Show ${f.relativePath} below`}
+                    >
                       {f.baseName}
                       {f.ext !== ".pdf" && <span className="multi-candidate-badge">Excel — printed at generate</span>}
                       <span className="multi-candidate-folder">{f.folderPath}</span>
-                    </span>
+                    </button>
                     <span className="multi-candidate-moves">
                       <button type="button" className="secondary" disabled={!isOn || idx === 0} onClick={() => move(f.relativePath, -1)} title="Print earlier">
                         ↑

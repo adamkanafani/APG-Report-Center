@@ -1,5 +1,6 @@
 import { inlineHtml, isHeadingLine, stripInline } from "../draft/inlineFormat";
-import { wrapBold } from "./textMeasure";
+import { boldTextWidth, wrapBold } from "./textMeasure";
+import { combustionOrder, combustionPhotoGroups, combustionTitle, customerLogo, isCombustion } from "./combustionStyle";
 import { DEFAULT_COVER_LAYOUT, type CoverLayout } from "./coverLayout";
 import { promises as fs } from "fs";
 import path from "path";
@@ -38,11 +39,18 @@ async function logoDataUri(): Promise<string> {
  * left, the page's title centered next to it, and the blue-to-gray bar underneath. */
 /** The page header from the tech reps' own decks: logo top left, bold black title centered beside
  * it -- 24pt on photo pages, 20pt elsewhere (Job 20992) -- over the blue and gray bars. */
-function pageHeader(title: string, logo: string, titleSize = 20): string {
+function pageHeader(title: string, logo: string, titleSize = 20, customer?: string | null): string {
+  // A title too long for the band between the logos (a photo folder named "Combustion Burner Tube
+  // Engagement-21308") is set smaller to fit on its line -- left at full size it ran past the
+  // page's edge, and Chrome then shrank the whole page to fit it.
+  let size = titleSize;
+  while (size > 12 && boldTextWidth(title, size) > 540 - 2 * 90) size -= 1;
+  const top = size >= 24 ? -1.5 : 1.5;
   return `
     <div class="letterhead">
       <img class="logo" src="${logo}" alt="APG" />
-      <h1 class="page-title" style="font-size: ${titleSize}pt; top: ${titleSize >= 24 ? -1.5 : 1.5}pt">${escapeHtml(title)}</h1>
+      ${customer ? `<img class="customer-logo" src="${customer}" alt="" />` : ""}
+      <h1 class="page-title" style="font-size: ${size}pt; top: ${top}pt">${escapeHtml(title)}</h1>
     </div>
     <div class="letterhead-bar"></div>`;
 }
@@ -50,12 +58,12 @@ function pageHeader(title: string, logo: string, titleSize = 20): string {
 /** A divider page ahead of a block of appended exhibits -- APG's V&N reports open every block of
  * forms (Serial Number List, Incoming Dimensional Sheets, NDT Reports, ...) with one, since the
  * forms themselves carry no report-level heading. */
-function dividerPage(title: string, logo: string): string {
+function dividerPage(title: string, logo: string, customer?: string | null): string {
   // "Incoming Dimensional Sheets" over two lines like the decks ("Incoming" / "Dimensional Sheets").
   const m = title.match(/^(Incoming|Final)\s+(.{12,})$/);
   const text = m ? `${escapeHtml(m[1])}<br />${escapeHtml(m[2])}` : escapeHtml(title);
   // His divider slides keep the header's logo and bars, just no title.
-  return `<section class="report-page divider-page">${pageHeader("", logo)}<div class="divider-title">${text}</div></section>`;
+  return `<section class="report-page divider-page">${pageHeader("", logo, 20, customer)}<div class="divider-title">${text}</div></section>`;
 }
 
 /** data-col carries the raw column name onto each cell so specific columns (e.g. "APG #") can
@@ -191,14 +199,24 @@ async function photoToDataUri(absolutePath: string, crop?: unknown): Promise<str
 
 /** One page run per photo group (see photoGroup), each under its own letterhead title, photos in
  * the tech rep's selected order within a group. */
-async function renderPhotoPages(section: SectionScanResult, jobRoot: string, sectionState: SectionState | undefined, logo: string, reportType: string): Promise<string> {
+async function renderPhotoPages(
+  section: SectionScanResult,
+  jobRoot: string,
+  sectionState: SectionState | undefined,
+  logo: string,
+  reportType: string,
+  comb?: { customer: string | null }
+): Promise<string> {
   const paths = photoPick(section, sectionState, reportType);
   if (paths.length === 0) return `<section class="report-page">${pageHeader(section.title, logo)}<p class="missing">No photos selected.</p></section>`;
+  // Combustion: their page titles ("Incoming Photos" / "Inspection Photos") at the 20pt of every
+  // other page, not one run per shop folder.
+  const groups = comb ? combustionPhotoGroups(paths, sectionState?.photoGroupOverrides) : groupPhotos(paths, sectionState?.photoGroupOverrides, sectionState?.photoGroupTitles);
 
   // Six to a page, two across and three down, each page under its group's title -- the same pages
   // the tech rep laid out in the photo picker and the same layout as the PowerPoint photo slides.
   const pages: string[] = [];
-  for (const { label, paths: group } of groupPhotos(paths, sectionState?.photoGroupOverrides, sectionState?.photoGroupTitles)) {
+  for (const { label, paths: group } of groups) {
     for (const page of photoPages(group, photoSlots(sectionState, reportType))) {
       const images = await Promise.all(
         page.map(async (relativePath) => {
@@ -210,7 +228,7 @@ async function renderPhotoPages(section: SectionScanResult, jobRoot: string, sec
           }
         })
       );
-      pages.push(`<section class="report-page">${pageHeader(label, logo, 24)}<div class="photo-page-grid">${images.join("")}</div></section>`);
+      pages.push(`<section class="report-page">${pageHeader(label, logo, comb ? 20 : 24, comb?.customer)}<div class="photo-page-grid">${images.join("")}</div></section>`);
     }
   }
   return pages.join("\n");
@@ -391,16 +409,53 @@ const REPORT_STYLES = (apgBlue: string, apgBarGray: string) => `
   .summary-photos { display: flex; gap: 12px; margin-top: 16px; }
   .summary-photos figure { flex: 1 1 0; margin: 0; min-width: 0; }
   .summary-photos img { width: 100%; height: auto; max-height: 320px; object-fit: contain; border: 1px solid #ccc; }
+
+  /* The customer's logo, top right of the page header, when their deck has one (combustion). */
+  .letterhead .customer-logo { position: absolute; right: 0; top: 0; width: 119.7pt; height: 44pt; object-fit: contain; object-position: right top; }
+
+  /* ---- Combustion (combustionStyle.ts): Brian Minnear's 21308, measured -------------------- */
+  /* Write-ups: 14pt regular, 21.6pt in, bullets' text 22.6pt further in; 2.8pt before each line
+     and a blank line between groups. */
+  /* The gap under the header sits in the repeated header itself, so a write-up that runs onto a
+     second page starts as far down on it as on the first. */
+  body.comb table.page-frame > thead > tr > td { padding-bottom: 20.1pt; }
+  body.comb table.page-frame > tbody > tr > td { padding: 0 14pt 0 21.6pt; }
+  body.comb .repairs-section table.page-frame > tbody > tr > td { padding-left: 25.2pt; }
+  /* Their header titles sit 3pt lower in the band than the V&N authors'. */
+  body.comb .letterhead .page-title { top: 4.5pt !important; }
+  body.comb .narrative-section p, body.comb .narrative-section li { font-size: 14pt; font-weight: 400; line-height: 1.2; margin: 2.8pt 0 0; }
+  body.comb .narrative-section p:first-child { margin-top: 0; }
+  body.comb .narrative-section p.subhead { font-weight: 700; text-decoration: underline; margin-top: 19.6pt; }
+  body.comb .narrative-section .narrative-list { margin: 0; padding-left: 22.6pt; }
+  body.comb .narrative-section .narrative-list li::before { left: -22.6pt; }
+  body.comb .narrative-section p:not(.subhead) + .narrative-list,
+  body.comb .narrative-section .narrative-list + p,
+  body.comb .narrative-section .narrative-list + .narrative-list { margin-top: 19.6pt; }
+  body.comb .narrative-section p.subhead + .narrative-list { margin-top: 2.8pt; }
+  /* Repairs: the lead-in, the job it's for centred in 18pt bold, then the steps 6pt apart. */
+  body.comb .repairs-section table.page-frame > tbody > tr > td > p:first-child { margin-top: 4pt; }
+  body.comb .repairs-section .narrative-list li { font-size: 14pt; margin-top: 6pt; }
+  body.comb p.repair-job { font-size: 18pt; font-weight: 700; text-align: center; margin: 6pt 0 0; }
+  body.comb p.repair-job + .repairs-columns { margin-top: 28.7pt; }
+  /* Divider: 40pt bold, centred halfway down. */
+  body.comb .divider-title { top: 309.6pt; }
+  /* Photo pages: six 262 x 197pt photos from 5pt in, 5.4pt apart across and 6.2pt down. */
+  body.comb .photo-page-grid { grid-template-columns: 262.2pt 262.2pt; grid-template-rows: repeat(3, 196.7pt); column-gap: 5.4pt; row-gap: 6.2pt; margin: 24.3pt 0 0 5.1pt; }
+  /* Cover: their logo spot, the customer's logo top right, rows at their tabs. */
+  body.comb .cover-fixed > .cover-logo { left: 105.5pt; width: 307.7pt; height: 170.4pt; }
+  body.comb .cover-customer-logo { position: absolute; left: 357pt; top: 0; width: 182.6pt; height: 67pt; object-fit: contain; object-position: right top; }
+  body.comb .cover-fixed > .cover-fields { padding-left: 0; right: auto; }
+  body.comb .cover-label { width: 216pt; }
 `;
 
-function wrapHtml(bodyHtml: string): string {
+function wrapHtml(bodyHtml: string, bodyClass = ""): string {
   return `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
 <style>${REPORT_STYLES(APG_BLUE, APG_BAR_GRAY)}</style>
 </head>
-<body>
+<body${bodyClass ? ` class="${bodyClass}"` : ""}>
 ${bodyHtml}
 </body>
 </html>`;
@@ -590,17 +645,47 @@ export async function sectionExhibits(section: SectionScanResult, scan: JobScanR
   return { segments, skipped };
 }
 
+/** The combustion cover's rows (combustionStyle.ts): 24pt -- smaller only if they'd run off the
+ * page -- each label `labelWidth` wide and its value wrapping at `valueWidth`, the first baseline at
+ * `firstBaseline`, `gap` pt of space between rows (shrunk, down to 12pt, to keep the last row
+ * above `lastBaseline`). */
+function combustionRows(fields: CoverRows, o: { left: number; valueWidth: number; firstBaseline: number; gap: number; lastBaseline: number }) {
+  const lines = (size: number) => fields.reduce((n, f) => n + f.value.split("\n").reduce((m, l) => m + Math.max(1, wrapBold(l, size, o.valueWidth).length), 0), 0);
+  let size = 24;
+  let gap = o.gap;
+  for (; size > 12; size -= 0.5) {
+    const span = (lines(size) - 1) * size * 1.2;
+    const room = (o.lastBaseline - o.firstBaseline - span) / Math.max(1, fields.length - 1);
+    if (fields.length <= 1 || room >= Math.min(12, o.gap)) {
+      gap = Math.min(o.gap * (size / 24), room);
+      break;
+    }
+  }
+  const top = o.firstBaseline - 1.055 * size;
+  return `top: ${top + 0.125 * size}pt; left: ${o.left}pt; width: ${216 + o.valueWidth}pt; font-size: ${size}pt; --cover-gap: ${gap / size}em`;
+}
+
 export async function renderReportSegments(scanIn: JobScanResult, state: JobState): Promise<RenderedReport> {
-  const scan: JobScanResult = { ...scanIn, sections: reportSections(scanIn, state) };
+  // Combustion jobs print in the combustion team's own format (combustionStyle.ts): their block
+  // order and names unless the tech rep set their own, their page layouts, the customer's logo.
+  const comb = isCombustion(scanIn);
+  const renamed = state.sectionTitles?.[scanIn.reportType];
+  let sections = reportSections(scanIn, state);
+  if (comb) {
+    if (!sectionOrderFor(state, scanIn.reportType)?.length) sections = combustionOrder(sections);
+    sections = sections.map((s) => ({ ...s, title: combustionTitle(s, renamed) }));
+  }
+  const scan: JobScanResult = { ...scanIn, sections };
   const contentFor = (id: string) => sectionText(scan, state, id);
   const logo = await logoDataUri();
+  const customer = comb ? await customerLogo(scan).catch(() => null) : null;
 
   const segments: ReportSegment[] = [];
   const skippedAttachments: string[] = [];
   let bodyParts: string[] = [];
   const flush = () => {
     if (bodyParts.length > 0) {
-      segments.push({ kind: "html", html: wrapHtml(bodyParts.join("\n")) });
+      segments.push({ kind: "html", html: wrapHtml(bodyParts.join("\n"), comb ? "comb" : "") });
       bodyParts = [];
     }
   };
@@ -626,6 +711,23 @@ export async function renderReportSegments(scanIn: JobScanResult, state: JobStat
   // ASCENT), less half the leading -- measured on 19797 and 20992.
   const rowsAt = (top: number, size: number) => top + 0.125 * size;
   const rowsStyle = (size: number, gapLines: number) => `font-size: ${size}pt; --cover-gap: ${gapLines * 1.2}em`;
+  if (comb) {
+    // Their cover: rows from the top at their tab stops, not anchored to the page's foot.
+    bodyParts.push(`
+    <section class="cover cover-fixed">
+      <img class="cover-logo" src="${logo}" alt="APG" style="top: 37.2pt" />
+      ${customer ? `<img class="cover-customer-logo" src="${customer}" alt="" />` : ""}
+      <h1 style="top: ${224.3 + 0.15 * 24}pt; font-size: 24pt">${escapeHtml(scan.reportType)}</h1>
+      <div class="cover-fields" style="${combustionRows(page1, { left: 56.3, valueWidth: 211.5, firstBaseline: 330.1, gap: 24, lastBaseline: 705 })}">${coverRowsHtml(page1)}</div>
+    </section>`);
+    if (page2.length > 0) {
+      bodyParts.push(`
+      <section class="cover cover-continued cover-fixed report-page">
+        ${pageHeader(scan.reportType, logo, 20, customer)}
+        <div class="cover-fields" style="${combustionRows(page2, { left: 39.6, valueWidth: 244.7, firstBaseline: 108.8, gap: 38.8, lastBaseline: 690 })}">${coverRowsHtml(page2)}</div>
+      </section>`);
+    }
+  } else {
   bodyParts.push(`
     <section class="cover cover-fixed">
       <img class="cover-logo" src="${logo}" alt="APG" style="top: ${L.logoTop}pt" />
@@ -638,6 +740,7 @@ export async function renderReportSegments(scanIn: JobScanResult, state: JobStat
         ${pageHeader(scan.reportType, logo)}
         <div class="cover-fields" style="top: ${rowsAt(place.top2, place.size)}pt; ${rowsStyle(place.size, place.gap2)}">${coverRowsHtml(page2)}</div>
       </section>`);
+  }
   }
 
   // Every remaining section in the tech rep's order (dragging a section in the sidebar moves it in
@@ -654,14 +757,17 @@ export async function renderReportSegments(scanIn: JobScanResult, state: JobStat
       let body = narrativeHtml;
       if (isRepairList) {
         const [leadIn, ...rest] = (contentFor(id) ?? "").split("\n");
-        body = leadIn && stripInline(leadIn).trim().endsWith(":") ? `<p>${inlineHtml(leadIn.trim())}</p><div class="repairs-columns">${renderNarrative(rest.join("\n"))}</div>` : `<div class="repairs-columns">${narrativeHtml}</div>`;
+        // The job the repairs are for, on its own line under the lead-in ("20503 Dow (Plaquemine)-
+        // F7FA Combustion Caps") -- centred and larger in the combustion reports.
+        const jobLine = comb && /^\d{5}\b/.test(rest[0]?.trim() ?? "") ? `<p class="repair-job">${inlineHtml(rest.shift()!.trim())}</p>` : "";
+        body = leadIn && stripInline(leadIn).trim().endsWith(":") ? `<p>${inlineHtml(leadIn.trim())}</p>${jobLine}<div class="repairs-columns">${renderNarrative(rest.join("\n"))}</div>` : `<div class="repairs-columns">${narrativeHtml}</div>`;
       }
       const sectionClass = ["report-page", "narrative-section", isRepairList && "repairs-section"].filter(Boolean).join(" ");
       // The header sits in a <thead> so Chrome repeats it on every page the text runs onto -- a
       // long summary or repair list continues on the next page under the same letterhead, the
       // way the tech reps' own reports do, instead of shrinking to fit.
       bodyParts.push(
-        `<section class="${sectionClass}"><table class="page-frame"><thead><tr><td>${pageHeader(section.title, logo)}</td></tr></thead><tbody><tr><td>${body}</td></tr></tbody></table></section>`
+        `<section class="${sectionClass}"><table class="page-frame"><thead><tr><td>${pageHeader(section.title, logo, 20, customer)}</td></tr></thead><tbody><tr><td>${body}</td></tr></tbody></table></section>`
       );
       continue;
     }
@@ -670,15 +776,15 @@ export async function renderReportSegments(scanIn: JobScanResult, state: JobStat
       // A photo section with nothing placed is left out entirely, divider and all -- the same as the
       // PowerPoint. The Quick PDF is the finished report, so it never prints a "no photos" page.
       if (photoPick(section, state.sections[id], scan.reportType).length === 0) continue;
-      if (section.divider) bodyParts.push(dividerPage(section.title, logo));
-      bodyParts.push(await renderPhotoPages(section, scan.jobRoot, state.sections[id], logo, scan.reportType));
+      if (section.divider) bodyParts.push(dividerPage(section.title, logo, customer));
+      bodyParts.push(await renderPhotoPages(section, scan.jobRoot, state.sections[id], logo, scan.reportType, comb ? { customer } : undefined));
       continue;
     }
 
     const exhibits = await sectionExhibits(section, scan, state);
     skippedAttachments.push(...exhibits.skipped);
     if (exhibits.segments.length === 0) continue; // nothing to show -- leave the whole block (divider too) out
-    if (section.divider) bodyParts.push(dividerPage(section.title, logo));
+    if (section.divider) bodyParts.push(dividerPage(section.title, logo, customer));
     pushExhibits({ segments: exhibits.segments, skipped: [] });
   }
 

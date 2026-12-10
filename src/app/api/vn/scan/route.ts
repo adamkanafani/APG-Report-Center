@@ -3,6 +3,7 @@ import { jobNumberOf, recordError, recordUsage, repairContext } from "@/lib/usag
 import { scanJobFolder } from "@/lib/ingest/scanJobFolder";
 import { templateForJob } from "@/lib/report-templates/forJob";
 import { loadJobState, mutateJobState, applySectionOrder, ensureReportStartDate, sectionOrderFor } from "@/lib/state/jobState";
+import { warmBrowser } from "@/lib/pdf/htmlToPdf";
 import { autoDraftJob } from "@/lib/draft/autoDraft";
 
 export async function POST(request: NextRequest) {
@@ -12,6 +13,8 @@ export async function POST(request: NextRequest) {
 
   try {
     const template = await templateForJob(jobRoot, body.reportType);
+    // Chrome takes 10-30 s to start; get it going now so the report is quick to generate later.
+    warmBrowser();
     const scanResult = await scanJobFolder(jobRoot, template);
     const { builder, part } = repairContext(request.headers.get("referer"), "Vanes & Nozzles");
     recordUsage(builder, "opened job", { part, jobNumber: jobNumberOf(jobRoot), report: template.reportType });

@@ -249,7 +249,7 @@ async function readRouterAlloy(absolutePath: string): Promise<string> {
   return "";
 }
 
-const COMBUSTION_PART = /transition|liner|\bcaps?\b|flow\s*sleeve|bullhorn|crossfire|basket|flame\s*tube|comb/i;
+export const COMBUSTION_PART = /transition|liner|\bcaps?\b|flow\s*sleeve|bullhorn|crossfire|basket|flame\s*tube|comb/i;
 
 function inferTurbineOEM(turbineModel: string): string {
   const m = turbineModel.trim();

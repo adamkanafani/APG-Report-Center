@@ -22,8 +22,10 @@ function findBrowserExecutable(): string {
 // machines -- first-run setup, component updates, background networking -- and the app used to start
 // one per rendered page, so a report with a dozen HTML pages timed out ("The browser is already
 // running for ...vnreport-chrome-*"). Now: one shared browser per server process, with those startup
-// chores switched off (≈2 s to start), reused for every page, and closed in the background after a
-// minute idle (closing can itself take 15-50 s, so nothing waits on it).
+// chores switched off, reused for every page, and closed in the background after 20 minutes idle
+// (closing can itself take 15-50 s, so nothing waits on it). Even with those switches it still takes
+// 10-30 s to start on APG machines, so opening a job starts it early (warmBrowser) and it stays
+// open between reports instead of closing a minute after each one.
 const LAUNCH_ARGS = [
   "--no-first-run",
   "--no-default-browser-check",
@@ -33,7 +35,7 @@ const LAUNCH_ARGS = [
   "--disable-background-networking",
   "--disable-default-apps",
 ];
-const IDLE_CLOSE_MS = 60_000;
+const IDLE_CLOSE_MS = 20 * 60_000;
 
 let browserPromise: Promise<Browser> | null = null;
 let idleTimer: NodeJS.Timeout | null = null;
@@ -75,6 +77,17 @@ function scheduleIdleClose() {
     browserPromise = null;
     closing.then((b) => b.close()).catch(() => {});
   }, IDLE_CLOSE_MS);
+}
+
+/** Starts the shared browser in the background, so it's ready by the time a report is generated.
+ * Called when a job is opened; never waits and never fails the caller. */
+export function warmBrowser(): void {
+  if (idleTimer) clearTimeout(idleTimer);
+  getBrowser()
+    .catch(() => {})
+    .finally(() => {
+      if (inFlight === 0) scheduleIdleClose();
+    });
 }
 
 /** Prints HTML to PDF on the shared browser. Every builder in the app goes through here (the

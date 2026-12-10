@@ -3,6 +3,7 @@ import { jobNumberOf, recordError, recordUsage, repairContext } from "@/lib/usag
 import { scanJobFolder } from "@/bucketsBlades/lib/ingest/scanJobFolder";
 import { resolveReportTemplate } from "@/bucketsBlades/lib/report-templates";
 import { loadJobState, saveJobState, applySectionOrder, ensureReportStartDate } from "@/bucketsBlades/lib/state/jobState";
+import { warmBrowser } from "@/lib/pdf/htmlToPdf";
 import { autoDraftJob } from "@/bucketsBlades/lib/draft/autoDraft";
 
 export async function POST(request: NextRequest) {
@@ -11,6 +12,8 @@ export async function POST(request: NextRequest) {
   if (!jobRoot) return NextResponse.json({ error: "jobRoot is required" }, { status: 400 });
 
   try {
+    // Chrome takes 10-30 s to start; get it going now so the report is quick to generate later.
+    warmBrowser();
     const scanResult = await scanJobFolder(jobRoot, resolveReportTemplate(body.reportType));
     const { builder, part } = repairContext(request.headers.get("referer"), "Buckets & Blades");
     recordUsage(builder, "opened job", { part, jobNumber: jobNumberOf(jobRoot), report: resolveReportTemplate(body.reportType).reportType });

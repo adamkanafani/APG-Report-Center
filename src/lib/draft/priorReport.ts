@@ -487,6 +487,20 @@ function sectionMarkup(slides: DeckSlide[], title: RegExp): string | undefined {
       for (const p of shape.paragraphs) {
         const t = clean(p.text);
         if (!t) continue;
+        // A line the author broke by hand partway through a sentence (Enter instead of letting it
+        // wrap -- 21063's summary): it starts with a space, or in lower case after a line that
+        // didn't finish its sentence. It belongs to the line above, not a bullet of its own.
+        const prev = lines[lines.length - 1];
+        if (prev && prev !== "" && !prev.endsWith(":") && !isHeading(p) && !/(was|were) received|^apg (recommends|performed)|^note:/i.test(t) && (/^\s/.test(p.text) || (/^[a-z(]/.test(t) && !/[.;!?]$/.test(prev)))) {
+          lines[lines.length - 1] = `${prev} ${t}`;
+          continue;
+        }
+        // The job the repairs are for, on its own line under "APG recommends the following repairs
+        // to APG job:" ("20503 Dow (Plaquemine)- F7FA Combustion Caps") -- not a repair step.
+        if (prev && /^apg recommends .*job:$/i.test(prev) && /^\d{5}\b/.test(t)) {
+          lines.push(t);
+          continue;
+        }
         if (/(was|were) received|^apg (recommends|performed)|^note:/i.test(t)) {
           if (lines.length > 0 && lines[lines.length - 1] !== "") lines.push("");
           lines.push(t);

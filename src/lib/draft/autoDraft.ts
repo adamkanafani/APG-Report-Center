@@ -201,6 +201,18 @@ export function engineeringSummaryInputs(scan: JobScanResult) {
 type Draft = { content: string; seededFrom?: string };
 const ownLabel = (own: PriorDraft) => `this job's I&A report (${path.basename(own.source.file)})`;
 
+/** The last report's "APG recommends the following repairs to APG job:" names its own job on the
+ * line under it ("21063 Calpine- F7FA Combustion Caps"); this job's goes there instead. */
+function withThisJob(text: string, scan: JobScanResult): string {
+  const lines = text.split("\n");
+  const i = lines.findIndex((l) => /^apg recommends .*job:$/i.test(l.trim()));
+  const m = scan.metadata;
+  if (i !== -1 && /^(- )?\d{5}\b/.test(lines[i + 1] ?? "") && m.jobNumber) {
+    lines[i + 1] = [m.jobNumber, [m.customer, m.part].filter(Boolean).join("- ")].filter(Boolean).join(" ");
+  }
+  return lines.join("\n");
+}
+
 /** Engineering Summary: the last same-product report's wording with this job's values swapped in,
  * else the router-based skeleton. */
 export function engineeringSummaryDraft(scan: JobScanResult, prior: PriorDraft | null, source: "auto" | "router" = "auto", own: PriorDraft | null = null): Draft {
@@ -216,7 +228,7 @@ export function engineeringSummaryDraft(scan: JobScanResult, prior: PriorDraft |
  * else the repair router's op labels. */
 export function repairRecommendationsDraft(scan: JobScanResult, prior: PriorDraft | null, source: "auto" | "router" = "auto", own: PriorDraft | null = null): Draft | null {
   if (source === "auto" && own?.repairRecommendations) return { content: own.repairRecommendations, seededFrom: ownLabel(own) };
-  if (source === "auto" && prior?.repairRecommendations) return { content: prior.repairRecommendations, seededFrom: seededLabel(prior) };
+  if (source === "auto" && prior?.repairRecommendations) return { content: withThisJob(prior.repairRecommendations, scan), seededFrom: seededLabel(prior) };
   const router = scan.sections.find((s) => s.id === "repairRecommendations" || s.id === "repairSummary")?.parsedRouter;
   return router ? { content: buildRepairRecommendationsDraft(router) } : null;
 }

@@ -1277,7 +1277,7 @@ function CoverEditor({
                 return (
                   <tr key={key} {...rowProps}>
                     {dragHandle}
-                    <th style={{ width: 170, textAlign: "left" }}>{fixed.label}</th>
+                    <th style={{ width: 170, textAlign: "left" }}>{fixed.uiLabel ?? fixed.label}</th>
                     <td>
                       <input
                         type="text"

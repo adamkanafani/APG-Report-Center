@@ -10,6 +10,8 @@ export interface JobMetadata {
   quantity: string;
   date: string;
   techRep: string;
+  /** The customer as the component-details page (cover page 2) writes it; the customer by default. */
+  detailsCustomer: string;
   turbineOEM: string;
   turbineModel: string;
   component: string;
@@ -32,6 +34,7 @@ export { COVER_FIELD_ORDER } from "./coverFields";
 const BLANK_ENRICHMENT = {
   customerPO: "TBD",
   techRep: "",
+  detailsCustomer: "",
   turbineOEM: "",
   turbineModel: "",
   component: "",
@@ -163,6 +166,7 @@ export async function resolveJobMetadata(jobRoot: string, files: JobFile[]): Pro
 
   if (!metadata.turbineOEM) metadata.turbineOEM = inferTurbineOEM(metadata.turbineModel);
   if (!metadata.component) metadata.component = metadata.part;
+  if (!metadata.detailsCustomer) metadata.detailsCustomer = metadata.customer;
 
   return metadata;
 }

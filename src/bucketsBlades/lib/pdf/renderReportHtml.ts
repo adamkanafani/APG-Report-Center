@@ -6,6 +6,7 @@ import type { JobScanResult, SectionScanResult } from "../ingest/scanJobFolder";
 import { COVER_FIELD_ORDER } from "../ingest/jobMetadata";
 import { applySectionOrder, type JobState, type SectionState } from "../state/jobState";
 import { applyTableEdits, type ParsedTable } from "../ingest/parsers/types";
+import { wrapBold } from "../../../lib/pdf/textMeasure";
 
 // APG's real letterhead colors, sampled directly from a completed report (Job #20443): a short
 // blue segment at the left of the header bar, gray for the rest of its width.
@@ -286,35 +287,24 @@ const REPORT_STYLES = (apgBlue: string, apgBarGray: string) => `
   .letterhead .page-title { text-align: center; font-size: 24px; font-weight: 700; color: #1a1a1a; margin: 0; padding-top: 6px; }
   .letterhead-bar { height: 4px; margin: 6px 0 20px; background: linear-gradient(to right, ${apgBlue} 0 12%, ${apgBarGray} 12% 100%); }
 
-  /* Cover page -- field rows sized to match APG's own original reports (see the narrative-section
-     comment above for how these sizes were confirmed). page-break-inside: auto overrides the
-     generic "section { page-break-inside: avoid }" above -- a job with enough added custom fields
-     (see SectionState.customFields) can genuinely run past one page, and without this override
-     the extra rows were getting clipped off the bottom instead of flowing onto a second page, the
-     same "let it flow across pages" fix already applied to table-section/repairs-section above. */
-  .cover { text-align: center; padding-top: 60px; page-break-inside: auto; }
-  .cover-logo { width: 340px; margin-bottom: 24px; }
-  /* Bumped again (30px/19px -> 38px/24px) -- still noticeably smaller than APG's own real report
-     per a direct tech rep comparison (see the two reference screenshots this size was matched
-     against). cover-label widened, and cover-row given more vertical breathing room, to match. */
-  .cover h1 { font-size: 38px; margin: 0 0 40px; }
-  /* display: block (with width: fit-content + margin: auto standing in for what inline-block used
-     to give for free -- shrink-to-content, centered by the parent) instead of inline-block. An
-     inline-block is one atomic box for pagination purposes: when it can't fit entirely on the
-     current page, the whole thing -- not just the overflow -- moves to the next page, leaving
-     page 1 with just the logo and title and nothing else. A block-level box doesn't have that
-     restriction, so its .cover-row children (each already page-break-inside: avoid) can split
-     across the page boundary wherever they actually run out of room. */
-  .cover-fields { display: block; width: fit-content; margin: 0 auto; text-align: left; }
-  /* Padding (row-to-row) and gap (label-to-value) both widened per tech rep feedback -- more
-     breathing room between each line on the cover page. */
-  .cover-row { display: flex; gap: 32px; padding: 18px 0; font-size: 24px; page-break-inside: avoid; }
-  .cover-label { width: 250px; flex-shrink: 0; color: #6a6a6a; font-weight: 700; }
-  .cover-value { font-weight: 700; color: #1a1a1a; }
-  /* The cover's second page (see renderReportSegments -- everything after "Tech Rep" always
-     starts a fresh page, per tech rep feedback) reuses .cover for identical centering/typography
-     but skips the top padding and doesn't repeat the logo/title. */
-  .cover-continued { padding-top: 60px; }
+  /* Cover pages, laid out the way the tech reps' own Buckets & Blades covers are (BB_COVER_LAYOUT,
+     measured off Justin Brown's 20443 Incoming Report): the logo, title and rows sit at the same
+     points on the page, at the same text sizes, with one blank line between rows. The page's
+     printable area (Letter less 0.5in margins) is 540 x 720pt -- the same size as their PowerPoint
+     page -- so the measurements are used as-is, in pt. */
+  /* margin: -8px cancels the page body's own 8px margin, so the positions are measured from the
+     printable area's corner as they are on their page. */
+  .cover { position: relative; height: 712pt; margin: -8px -8px 0; text-align: left; page-break-inside: avoid; }
+  .cover-logo { position: absolute; left: 116pt; width: 308pt; height: 170pt; object-fit: contain; }
+  .cover h1 { position: absolute; left: 0; right: 0; margin: 0; text-align: center; font-weight: 700; color: #000000; line-height: 1.15; }
+  .cover-fields { position: absolute; left: 16pt; right: 0; font-family: Arial, Helvetica, sans-serif; }
+  .cover-row { display: flex; line-height: 1.2; margin-bottom: var(--cover-gap, 1.2em); }
+  .cover-row:last-child { margin-bottom: 0; }
+  .cover-label { width: 216pt; flex-shrink: 0; color: #7f7f7f; font-weight: 700; }
+  .cover-value { font-weight: 700; color: #000000; white-space: pre-line; }
+  /* The second page (everything after Tech Rep) opens with the usual letterhead. */
+  .cover-continued { margin: 0; }
+  .cover-continued .letterhead, .cover-continued .letterhead-bar { position: relative; }
 
   table { border-collapse: collapse; width: 100%; margin-top: 8px; }
   th, td { border: 1px solid #ccc; padding: 3px 6px; font-size: 9px; }
@@ -363,6 +353,42 @@ ${bodyHtml}
 </html>`;
 }
 
+/** Where the tech reps' own Buckets & Blades covers put things, in pt on the 540 x 720pt page --
+ * measured off Justin Brown's 20443 Incoming Report: the logo 37.2pt down, a 22pt title at 240,
+ * 22pt rows from 335.6 to 599.7 with one blank line between them, and the details page's 21pt rows
+ * from 55.2 under the letterhead. */
+const BB_COVER_LAYOUT = {
+  logoTop: 37.2,
+  titleTop: 240.1,
+  titleSize: 22,
+  size1: 22,
+  rows1Bottom: 599.7,
+  rows2Top: 55.2,
+  size2: 21,
+  gapLines: 1,
+};
+/** Where the cover's text must end (their details page runs to 661 with its last row). */
+const COVER_TEXT_BOTTOM = 697.5;
+/** The value column: from 216pt in to the page's right edge, less a little margin. */
+const COVER_VALUE_WIDTH = 316.8;
+
+function coverRowsHeight(fields: Array<{ value: string }>, size: number, gapLines: number): number {
+  const lines = fields.reduce((n, f) => n + f.value.split("\n").reduce((m, l) => m + wrapBold(l, size, COVER_VALUE_WIDTH).length, 0), 0);
+  return (lines + Math.max(0, fields.length - 1) * gapLines) * size * 1.2;
+}
+
+/** Their size, stepped down (to no less than 12pt) until every row fits the space available. */
+function coverFontSize(fields: Array<{ value: string }>, available: number, maxSize: number, gapLines: number): number {
+  for (let size = maxSize; size > 12; size -= 0.5) if (coverRowsHeight(fields, size, gapLines) <= available) return size;
+  return 12;
+}
+
+/** "2026-05-14" (how the review screen stores it) -> "5/14/2026", how their covers print dates. */
+function coverDate(raw: string): string {
+  const m = raw.split("T")[0].match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${Number(m[2])}/${Number(m[3])}/${m[1]}` : raw.split("T")[0];
+}
+
 export async function renderReportSegments(scanIn: JobScanResult, state: JobState): Promise<RenderedReport> {
   // Applies the tech rep's own sectionOrder here too (the same helper /api/scan/route.ts uses for
   // the review sidebar) -- scanJobFolder itself only ever returns the template's own default
@@ -389,8 +415,10 @@ export async function renderReportSegments(scanIn: JobScanResult, state: JobStat
     `<div class="cover-row"><span class="cover-label">${escapeHtml(label)}:</span><span class="cover-value">${escapeHtml(value)}</span></div>`;
   const fixedCoverFields = new Map(
     COVER_FIELD_ORDER.map(({ key, label }) => {
-      const raw = (coverOverrides[key as string] ?? (scan.metadata[key] as string) ?? "").toString();
-      const value = key === "date" ? raw.split("T")[0] : raw;
+      // Page 2's customer follows a customer typed in on page 1, unless it was changed itself.
+      const override = coverOverrides[key as string] ?? (key === "detailsCustomer" ? coverOverrides.customer : undefined);
+      const raw = (override ?? ((scan.metadata[key] as string) || (key === "detailsCustomer" ? scan.metadata.customer : "")) ?? "").toString();
+      const value = key === "date" ? coverDate(raw) : raw;
       return [key as string, { label, value }];
     })
   );
@@ -424,23 +452,36 @@ export async function renderReportSegments(scanIn: JobScanResult, state: JobStat
   // consistent from job to job instead of drifting with however many custom fields got added.
   // Anchored to the "Tech Rep" field's identity (its cover-metadata key) rather than a fixed
   // index, so it still lands in the right place if a tech rep drags Tech Rep itself elsewhere in
-  // the cover's own field order. Falls back to a single page when Tech Rep is absent (filtered
-  // out blank, e.g.) rather than always forcing a mostly-empty second page.
+  // the cover's own field order. With Tech Rep left blank, the break comes before the first of the
+  // component-details rows (Turbine OEM onward) instead, so page 1 still holds only page 1's rows.
+  const detailKeys = new Set(COVER_FIELD_ORDER.slice(COVER_FIELD_ORDER.findIndex((f) => f.key === "techRep") + 1).map((f) => f.key as string));
   const techRepIndex = coverFieldsOrdered.findIndex((f) => f.key === "techRep");
-  const coverPage1Fields = techRepIndex === -1 ? coverFieldsOrdered : coverFieldsOrdered.slice(0, techRepIndex + 1);
-  const coverPage2Fields = techRepIndex === -1 ? [] : coverFieldsOrdered.slice(techRepIndex + 1);
+  const splitAt = techRepIndex !== -1 ? techRepIndex + 1 : coverFieldsOrdered.findIndex((f) => detailKeys.has(f.key));
+  const coverPage1Fields = splitAt === -1 ? coverFieldsOrdered : coverFieldsOrdered.slice(0, splitAt);
+  const coverPage2Fields = splitAt === -1 ? [] : coverFieldsOrdered.slice(splitAt);
   const coverRowsHtml = (fields: typeof coverFieldsOrdered) => fields.map(({ label, value }) => coverRowHtml(label, value)).join("");
 
+  // Placed where the tech reps' own covers put things (BB_COVER_LAYOUT): page 1's rows end where
+  // theirs do, so a shorter list sits lower rather than leaving a gap at the bottom; a list too
+  // long for the page steps the text size down until it fits.
+  const L = BB_COVER_LAYOUT;
+  const size1 = coverFontSize(coverPage1Fields, COVER_TEXT_BOTTOM - (L.titleTop + L.titleSize * 2), L.size1, L.gapLines);
+  const end1 = L.rows1Bottom + L.size1 * 1.2;
+  const top1 = Math.max(L.titleTop + L.titleSize * 2, end1 - coverRowsHeight(coverPage1Fields, size1, L.gapLines));
+  const size2 = coverFontSize(coverPage2Fields, COVER_TEXT_BOTTOM - L.rows2Top, L.size2, L.gapLines);
+  // Chrome sets a line's text about 0.125em lower in its box than the measured top of the letters.
+  const rowsStyle = (top: number, size: number) => `top: ${top + 0.125 * size}pt; font-size: ${size}pt; --cover-gap: ${L.gapLines * 1.2}em`;
   bodyParts.push(`
     <section class="cover">
-      <img class="cover-logo" src="${logo}" alt="APG" />
-      <h1>${escapeHtml(scan.reportType)}</h1>
-      <div class="cover-fields">${coverRowsHtml(coverPage1Fields)}</div>
+      <img class="cover-logo" src="${logo}" alt="APG" style="top: ${L.logoTop}pt" />
+      <h1 style="top: ${L.titleTop + 0.15 * L.titleSize}pt; font-size: ${L.titleSize}pt">${escapeHtml(scan.reportType)}</h1>
+      <div class="cover-fields" style="${rowsStyle(top1, size1)}">${coverRowsHtml(coverPage1Fields)}</div>
     </section>`);
   if (coverPage2Fields.length > 0) {
     bodyParts.push(`
       <section class="cover cover-continued report-page">
-        <div class="cover-fields">${coverRowsHtml(coverPage2Fields)}</div>
+        ${pageHeader(scan.reportType, logo)}
+        <div class="cover-fields" style="${rowsStyle(L.rows2Top, size2)}">${coverRowsHtml(coverPage2Fields)}</div>
       </section>`);
   }
 

@@ -58,6 +58,7 @@ export function combustionTitle(section: SectionScanResult, renamed: Record<stri
 
 /** Where a block goes in their reports: the write-ups first, the photographs last. */
 function blockRank(id: string): number {
+  if (id === "cover") return -1; // Title / Cover always leads, as it does for every other part
   if (id === "customerPages") return 0;
   if (id === "engineeringSummary") return 1;
   if (id === "repairRecommendations" || id === "repairSummary") return 2;

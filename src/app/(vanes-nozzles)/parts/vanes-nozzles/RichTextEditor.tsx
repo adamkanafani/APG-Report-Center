@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { inlineHtml, isHeadingLine } from "@/lib/draft/inlineFormat";
+import { inlineHtml, isHeadingLine, TEXT_COLORS } from "@/lib/draft/inlineFormat";
 
 // A Word-style box for the narrative sections: Bold / Underline / Italic (buttons or Ctrl+B / U /
 // I), bullet lists and subheadings, shown as they'll print. What's saved is still the app's
@@ -9,7 +9,20 @@ import { inlineHtml, isHeadingLine } from "@/lib/draft/inlineFormat";
 // __underline__ / //italic// markers inside lines (see inlineFormat.ts), so the PDF, the
 // PowerPoint and Claude's revisions all keep working on the same text.
 
-type Style = { b: boolean; u: boolean; i: boolean };
+type Style = { b: boolean; u: boolean; i: boolean; c?: string };
+
+/** A CSS colour ("rgb(51, 51, 204)", "#33c", "#3333cc") as "#RRGGBB"; black and unknowns → undefined. */
+function toHex(value: string | null | undefined): string | undefined {
+  if (!value) return undefined;
+  const v = value.trim().toLowerCase();
+  let hex: string | undefined;
+  const rgb = v.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  if (rgb) hex = "#" + rgb.slice(1, 4).map((n) => Number(n).toString(16).padStart(2, "0")).join("");
+  else if (/^#[0-9a-f]{6}$/.test(v)) hex = v;
+  else if (/^#[0-9a-f]{3}$/.test(v)) hex = "#" + [...v.slice(1)].map((ch) => ch + ch).join("");
+  if (!hex || hex === "#000000") return undefined;
+  return hex.toUpperCase();
+}
 type Run = Style & { text: string };
 
 /** Markup → the editor's HTML: <ul><li> for bullets, <p class="rt-heading"> for subheadings. */
@@ -38,7 +51,7 @@ export function markupToHtml(markup: string): string {
 }
 
 function styleOf(el: HTMLElement, st: Style): Style {
-  let { b, u, i } = st;
+  let { b, u, i, c } = st;
   const tag = el.tagName;
   if (tag === "B" || tag === "STRONG") b = true;
   if (tag === "U") u = true;
@@ -48,7 +61,10 @@ function styleOf(el: HTMLElement, st: Style): Style {
   const deco = `${s.textDecoration} ${s.textDecorationLine}`;
   if (deco.trim()) u = /underline/.test(deco);
   if (s.fontStyle) i = s.fontStyle === "italic";
-  return { b, u, i };
+  // <font color> (execCommand's own) or a CSS colour (pasted text, styleWithCSS).
+  const color = s.color || (tag === "FONT" ? el.getAttribute("color") : null);
+  if (color) c = toHex(color);
+  return { b, u, i, c };
 }
 
 const isList = (n: Node) => n.nodeName === "UL" || n.nodeName === "OL";
@@ -67,8 +83,8 @@ function collectRuns(node: Node, st: Style, runs: Run[]) {
 /** Runs → text with a marker wherever a style turns on or off (whitespace never toggles one). */
 function runsToMarkup(runs: Run[]): string {
   let out = "";
-  const cur: Style = { b: false, u: false, i: false };
-  const set = (key: keyof Style, on: boolean, marker: string) => {
+  const cur: Style = { b: false, u: false, i: false, c: undefined };
+  const set = (key: "b" | "u" | "i", on: boolean, marker: string) => {
     if (cur[key] !== on) {
       out += marker;
       cur[key] = on;
@@ -77,6 +93,11 @@ function runsToMarkup(runs: Run[]): string {
   for (const r of runs) {
     if (!r.text) continue;
     if (r.text.trim()) {
+      if (cur.c !== r.c) {
+        if (cur.c) out += "{{/}}";
+        if (r.c) out += `{{${r.c}}}`;
+        cur.c = r.c;
+      }
       set("i", r.i, "//");
       set("u", r.u, "__");
       set("b", r.b, "**");
@@ -86,6 +107,7 @@ function runsToMarkup(runs: Run[]): string {
   set("i", false, "//");
   set("u", false, "__");
   set("b", false, "**");
+  if (cur.c) out += "{{/}}";
   return out;
 }
 
@@ -99,7 +121,7 @@ export function editorToMarkup(root: HTMLElement): string {
   };
   const blockText = (el: HTMLElement) => {
     const runs: Run[] = [];
-    collectRuns(el, styleOf(el, { b: false, u: false, i: false }), runs);
+    collectRuns(el, styleOf(el, { b: false, u: false, i: false, c: undefined }), runs);
     return runsToMarkup(runs);
   };
   const walk = (parent: Node) => {
@@ -122,7 +144,7 @@ export function editorToMarkup(root: HTMLElement): string {
       for (const part of blockText(el).split("\n")) {
         let line = part.trim();
         if (!line) continue;
-        if (heading && !line.replace(/\*\*|__|\/\//g, "").trim().endsWith(":")) line = `${line}:`;
+        if (heading && !line.replace(/\*\*|__|\/\/|\{\{(#[0-9a-fA-F]{6}|\/)\}\}/g, "").trim().endsWith(":")) line = `${line}:`;
         if (heading && lines.length > 0 && lines[lines.length - 1] !== "") lines.push("");
         push(line);
       }
@@ -164,6 +186,13 @@ export function RichTextEditor({ initialValue, onChange, placeholder }: { initia
     changed();
   };
   // Subheading on / off for the paragraph the cursor is in (bold + underlined, ends in a colon).
+  // Colour the selected text (or what's typed next); "Black" takes the colour off.
+  const color = (hex: string) => {
+    ref.current?.focus();
+    document.execCommand("styleWithCSS", false, "false");
+    document.execCommand("foreColor", false, hex);
+    changed();
+  };
   const toggleHeading = () => {
     const node = document.getSelection()?.anchorNode ?? null;
     const block = (node?.nodeType === Node.ELEMENT_NODE ? (node as HTMLElement) : node?.parentElement)?.closest("p, div");
@@ -196,6 +225,11 @@ export function RichTextEditor({ initialValue, onChange, placeholder }: { initia
         <span className="rt-sep" />
         {button("• Bullets", "Bulleted list on / off", active.list, () => command("insertUnorderedList"))}
         {button("Heading", "Make this line a subheading (bold, underlined, ends with a colon)", false, toggleHeading)}
+        <span className="rt-sep" />
+        {button(<span className="rt-swatch" style={{ background: "#000000" }} />, "Black text", false, () => color("#000000"))}
+        {TEXT_COLORS.map((c) => (
+          <span key={c.hex}>{button(<span className="rt-swatch" style={{ background: c.hex }} />, `${c.name} text`, false, () => color(c.hex))}</span>
+        ))}
       </div>
       <div
         ref={ref}
@@ -206,8 +240,8 @@ export function RichTextEditor({ initialValue, onChange, placeholder }: { initia
         onFocus={() => document.execCommand("defaultParagraphSeparator", false, "p")}
         onInput={changed}
         onPaste={(e) => {
-          // Pasted Word / Outlook text keeps its bold, underline, italics and bullets, nothing else
-          // (fonts, colors, sizes) -- run through the same markup the report prints from.
+          // Pasted Word / Outlook text keeps its bold, underline, italics, colours and bullets, nothing
+          // else (fonts, sizes) -- run through the same markup the report prints from.
           e.preventDefault();
           const html = e.clipboardData.getData("text/html");
           const text = e.clipboardData.getData("text/plain");

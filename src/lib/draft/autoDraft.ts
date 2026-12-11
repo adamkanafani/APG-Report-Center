@@ -15,6 +15,8 @@ import {
 } from "./narrative";
 import { findCustomerReport, findOwnReport, findPriorReport, readPriorDraft, type PriorDraft, type PriorReport } from "./priorReport";
 import { selectBestPhotos } from "./photoSelect";
+import { combustionStructure } from "./inlineFormat";
+import { COMBUSTION_PART } from "../ingest/jobMetadata";
 import { learnPhotoTitles, photoGroupOf } from "../pdf/photoGroups";
 
 function errorMessage(err: unknown): string {
@@ -220,13 +222,18 @@ function withThisJob(text: string, scan: JobScanResult): string {
     .join("\n");
 }
 
+/** Combustion drafts start out the way their reports open (inlineFormat.ts's combustionStructure). */
+function combStructure(scan: JobScanResult, text: string): string {
+  return COMBUSTION_PART.test(`${scan.metadata.part ?? ""} ${scan.metadata.component ?? ""}`) ? combustionStructure(text) : text;
+}
+
 /** Engineering Summary: the last same-product report's wording with this job's values swapped in,
  * else the router-based skeleton. */
 export function engineeringSummaryDraft(scan: JobScanResult, prior: PriorDraft | null, source: "auto" | "router" = "auto", own: PriorDraft | null = null): Draft {
   // A Repair Report repeats this job's own I&A findings word for word.
   if (source === "auto" && own?.engineeringSummary) return { content: own.engineeringSummary, seededFrom: ownLabel(own) };
   if (source === "auto" && prior?.engineeringSummary) {
-    return { content: adaptPriorSummary(prior.engineeringSummary, scan.measurements, scan.metadata.quantity), seededFrom: seededLabel(prior) };
+    return { content: combStructure(scan, adaptPriorSummary(prior.engineeringSummary, scan.measurements, scan.metadata.quantity)), seededFrom: seededLabel(prior) };
   }
   return { content: buildEngineeringSummaryDraft(engineeringSummaryInputs(scan)) };
 }
@@ -235,7 +242,7 @@ export function engineeringSummaryDraft(scan: JobScanResult, prior: PriorDraft |
  * else the repair router's op labels. */
 export function repairRecommendationsDraft(scan: JobScanResult, prior: PriorDraft | null, source: "auto" | "router" = "auto", own: PriorDraft | null = null): Draft | null {
   if (source === "auto" && own?.repairRecommendations) return { content: own.repairRecommendations, seededFrom: ownLabel(own) };
-  if (source === "auto" && prior?.repairRecommendations) return { content: withThisJob(prior.repairRecommendations, scan), seededFrom: seededLabel(prior) };
+  if (source === "auto" && prior?.repairRecommendations) return { content: combStructure(scan, withThisJob(prior.repairRecommendations, scan)), seededFrom: seededLabel(prior) };
   const router = scan.sections.find((s) => s.id === "repairRecommendations" || s.id === "repairSummary")?.parsedRouter;
   return router ? { content: buildRepairRecommendationsDraft(router) } : null;
 }

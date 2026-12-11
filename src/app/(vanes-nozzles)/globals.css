@@ -2288,6 +2288,16 @@ button.rt-button:hover:not(:disabled) {
   margin: 0 4px;
 }
 
+/* A colour button's square of that colour. */
+.rt-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  vertical-align: middle;
+}
+
 /* Sized and spaced like the printed summary, so what's on screen is what prints. */
 .rt-editor {
   min-height: 300px;

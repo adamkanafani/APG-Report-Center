@@ -1,4 +1,4 @@
-import { inlineHtml, isHeadingLine, stripInline } from "../draft/inlineFormat";
+import { CALLOUT, combustionStructure, inlineHtml, isHeadingLine, stripInline } from "../draft/inlineFormat";
 import { boldTextWidth, wrapBold } from "./textMeasure";
 import { combustionOrder, combustionPhotoGroups, combustionTitle, customerLogo, isCombustion } from "./combustionStyle";
 import { DEFAULT_COVER_LAYOUT, type CoverLayout } from "./coverLayout";
@@ -165,6 +165,8 @@ function renderNarrative(text: string | undefined): string {
     if (/^NOTE:/i.test(line)) {
       const rest = line.slice(line.indexOf(":") + 1).trim();
       parts.push(`<p><strong>NOTE:</strong> ${inlineHtml(rest)}</p>`);
+    } else if (CALLOUT.test(stripInline(line))) {
+      parts.push(`<p class="callout">${inlineHtml(line)}</p>`);
     } else if (isHeadingLine(line)) {
       parts.push(`<p class="subhead">${inlineHtml(line)}</p>`);
     } else {
@@ -438,6 +440,13 @@ const REPORT_STYLES = (apgBlue: string, apgBarGray: string) => `
   body.comb .narrative-section .narrative-list + p,
   body.comb .narrative-section .narrative-list + .narrative-list { margin-top: 19.6pt; }
   body.comb .narrative-section p.subhead + .narrative-list { margin-top: 2.8pt; }
+  /* "Required:" / "Recommend:" call-outs sit tight among the bullets, as in their reports. */
+  body.comb .narrative-section .narrative-list + p.callout,
+  body.comb .narrative-section p.callout + .narrative-list,
+  body.comb .narrative-section p.callout + p.callout { margin-top: 2.8pt; }
+  body.comb .repairs-section .narrative-list + p.callout,
+  body.comb .repairs-section p.callout + .narrative-list,
+  body.comb .repairs-section p.callout + p.callout { margin-top: 6pt; }
   /* Repairs: the lead-in, the job it's for centred in 18pt bold, then the steps 6pt apart. */
   body.comb .repairs-section table.page-frame > tbody > tr > td > p:first-child { margin-top: 4pt; }
   body.comb .repairs-section .narrative-list li { font-size: 14pt; margin-top: 6pt; }
@@ -765,13 +774,15 @@ export async function renderReportSegments(scanIn: JobScanResult, state: JobStat
     if (section.beforeCover) continue;
 
     if (section.generation === "llm-narrative") {
-      const narrativeHtml = renderNarrative(contentFor(id));
+      // Combustion: set out the way their reports open (combustionStructure) -- saved text included.
+      const text = comb && contentFor(id) ? combustionStructure(contentFor(id)!) : contentFor(id);
+      const narrativeHtml = renderNarrative(text);
       // Repair Recommendations / Repair Summary are a lead-in line ("APG recommends the following
       // repairs:") over a long list of short step labels, one column (see .repairs-columns).
       const isRepairList = REPAIR_LIST_SECTIONS.has(id);
       let body = narrativeHtml;
       if (isRepairList) {
-        const [leadIn, ...rest] = (contentFor(id) ?? "").split("\n");
+        const [leadIn, ...rest] = (text ?? "").split("\n");
         // The job the repairs are for, on its own line under the lead-in ("20503 Dow (Plaquemine)-
         // F7FA Combustion Caps") -- centred and larger in the combustion reports.
         const jobLine = comb && /^\d{5}\b/.test(rest[0]?.trim() ?? "") ? `<p class="repair-job">${inlineHtml(rest.shift()!.trim())}</p>` : "";

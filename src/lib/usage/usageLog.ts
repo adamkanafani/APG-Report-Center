@@ -1,5 +1,5 @@
 import { constants, createCipheriv, createDecipheriv, createHash, createPrivateKey, privateDecrypt, publicEncrypt, randomBytes } from "crypto";
-import { readFileSync, promises as fs } from "fs";
+import { existsSync, readFileSync, promises as fs } from "fs";
 import os from "os";
 import path from "path";
 import { REPAIR_PARTS } from "../repairParts";
@@ -114,8 +114,24 @@ let sending = false;
 let lastFailure = 0;
 let chain: Promise<void> = Promise.resolve();
 
+/** The owner's own PC (the one holding the usage log's private key): its use isn't recorded. */
+let ownerPc: boolean | undefined;
+function isOwnerPc(): boolean {
+  if (ownerPc === undefined) {
+    ownerPc = [PRIVATE_KEY_FILE, path.join(os.homedir(), "AppData", "Local", "APGReportCenter", "usage-private-key.pem")].some((f) => {
+      try {
+        return existsSync(f);
+      } catch {
+        return false;
+      }
+    });
+  }
+  return ownerPc;
+}
+
 /** Record one event. Fire and forget: never awaited by routes, never throws. */
 export function recordUsage(builder: Builder, event: string, fields: Record<string, unknown> = {}): void {
+  if (isOwnerPc()) return;
   let user = "unknown";
   try {
     user = os.userInfo().username;
@@ -263,6 +279,15 @@ export async function readAllUsage(): Promise<{ lines: UsageLine[]; reachable: b
       } catch {}
     }
   }
+  // The owner's own use isn't shown (or recorded any more -- see isOwnerPc): their lines from
+  // before that are dropped here, matched on the Windows user reading the page.
+  let me = "";
+  try {
+    me = os.userInfo().username.toLowerCase();
+  } catch {}
+  const others = me ? lines.filter((l) => (l.windowsUser || "").toLowerCase() !== me) : lines;
+  lines.length = 0;
+  lines.push(...others);
   lines.sort((a, b) => (a.time < b.time ? 1 : -1));
   // Older lines (and anyone off the domain) have no full name: ask the company directory.
   const missing = lines.filter((l) => !l.fullName && l.windowsUser).map((l) => l.windowsUser);

@@ -133,7 +133,7 @@ export default async function UsagePage({ searchParams }: { searchParams: Promis
             <p className="usage-sub">
               {roster.people.length} people on the list ({[...roster.settings.departments, ...roster.settings.people].join(", ") || "none"}).
             </p>
-            <RosterSettingsForm departments={roster.settings.departments} people={roster.settings.people} />
+            <RosterSettingsForm departments={roster.settings.departments} people={roster.settings.people} exclude={roster.settings.exclude} />
 
             {lines.length === 0 ? (
               <p>Nothing matches these filters.</p>

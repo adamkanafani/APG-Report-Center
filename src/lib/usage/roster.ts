@@ -8,11 +8,11 @@ import { LOCAL_DIR } from "./usageLog";
  * the chosen company-directory departments, plus anyone named on their own. Kept only on the
  * owner's PC (%LOCALAPPDATA%\APGReportCenter\usage-roster.json), never in the repo.
  */
-export type RosterSettings = { departments: string[]; people: string[] };
+export type RosterSettings = { departments: string[]; people: string[]; exclude: string[] };
 export type RosterPerson = { user: string; name: string; department: string };
 
 const SETTINGS_FILE = path.join(LOCAL_DIR, "usage-roster.json");
-const DEFAULTS: RosterSettings = { departments: ["Turbine Tech Rep"], people: ["hroy", "bfuller"] };
+const DEFAULTS: RosterSettings = { departments: ["Turbine Tech Rep"], people: ["hroy", "bfuller"], exclude: [] };
 
 const cleanDepartment = (d: string) => d.trim().replace(/\s+/g, " ");
 const okDepartment = (d: string) => /^[A-Za-z0-9 &.,\-/]{1,80}$/.test(d);
@@ -20,8 +20,8 @@ const okUser = (u: string) => /^[a-z0-9._-]{1,64}$/.test(u);
 
 export function normalizeSettings(raw: Partial<RosterSettings> | undefined): RosterSettings {
   const departments = [...new Set((raw?.departments ?? []).map((d) => cleanDepartment(String(d))).filter(okDepartment))];
-  const people = [...new Set((raw?.people ?? []).map((u) => String(u).trim().toLowerCase()).filter(okUser))];
-  return { departments, people };
+  const users = (list: unknown[] | undefined) => [...new Set((list ?? []).map((u) => String(u).trim().toLowerCase()).filter(okUser))];
+  return { departments, people: users(raw?.people), exclude: users(raw?.exclude) };
 }
 
 export async function loadRosterSettings(): Promise<RosterSettings> {
@@ -67,8 +67,9 @@ export async function loadRoster(): Promise<{ settings: RosterSettings; people: 
     );
     const found = JSON.parse(out.trim() || "[]") as RosterPerson[];
     const people = new Map<string, RosterPerson>();
+    const leaveOut = new Set(settings.exclude);
     for (const p of found) {
-      if (!p.user) continue;
+      if (!p.user || leaveOut.has(p.user.toLowerCase())) continue;
       people.set(p.user.toLowerCase(), { user: p.user.toLowerCase(), name: p.name || p.user, department: p.department || "" });
     }
     const list = [...people.values()].sort((a, b) => a.name.localeCompare(b.name));

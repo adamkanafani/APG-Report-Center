@@ -1431,6 +1431,97 @@ function CoverEditor({
           {busy ? "Saving..." : "Save"}
         </button>
       </div>
+      <CustomerLogoPicker jobRoot={jobRoot} metadata={metadata} />
+    </div>
+  );
+}
+
+type LogoInfo = { combustion: boolean; customer: string; logo: string | null; added: boolean; fromReport: boolean; error?: string };
+
+/** The customer's logo, top right of the cover and every page (combustion): the one on their last
+ * report with us, or -- for a new customer -- a picture picked here, kept on this PC under the
+ * customer's name so their later jobs use it too (src/lib/pdf/customerLogos.ts). */
+function CustomerLogoPicker({ jobRoot, metadata }: { jobRoot: string; metadata: JobScanResult["metadata"] }) {
+  const [info, setInfo] = useState<LogoInfo | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const call = async (action: "get" | "save" | "remove", image?: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/vn/customer-logo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jobRoot, metadata, action, image }),
+      });
+      const json = (await res.json()) as LogoInfo;
+      if (!res.ok) setError(json.error ?? "Couldn't save the logo.");
+      else setInfo(json);
+    } catch {
+      setError("Couldn't reach the app -- is it still running?");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    // The first look, once per job: what prints now.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void call("get");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobRoot]);
+
+  const pick = (file: File | undefined) => {
+    if (!file) return;
+    if (!/^image\/(png|jpeg|gif|svg\+xml)$/.test(file.type)) {
+      setError("Pick a PNG, JPG, GIF or SVG picture.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => void call("save", String(reader.result));
+    reader.readAsDataURL(file);
+  };
+
+  if (!info?.combustion) return null;
+  const who = info.customer || "this customer";
+  return (
+    <div className="customer-logo-picker">
+      <h3>Customer logo</h3>
+      <div className="customer-logo-row">
+        <div className="customer-logo-box">{info.logo ? <img src={info.logo} alt={`${who} logo`} /> : <span>No logo</span>}</div>
+        <div>
+          <p className="customer-logo-note">
+            {info.added
+              ? `Added for ${who}. Prints top right on the cover and every page, on this job and their later ones.`
+              : info.fromReport
+                ? `From ${who}'s last report with us. Prints top right on the cover and every page.`
+                : `None found on an earlier report for ${who}. Add one and it prints top right on the cover and every page.`}
+          </p>
+          <div className="toolbar">
+            <button type="button" className="secondary" disabled={busy} onClick={() => fileRef.current?.click()}>
+              {busy ? "Working..." : info.logo ? "Change logo" : "Add logo"}
+            </button>
+            {info.added && (
+              <button type="button" className="secondary" disabled={busy} onClick={() => void call("remove")}>
+                {info.fromReport ? "Use the one from their last report" : "Remove logo"}
+              </button>
+            )}
+          </div>
+          {error && <p className="customer-logo-error">{error}</p>}
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/png,image/jpeg,image/gif,image/svg+xml"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              pick(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
+        </div>
+      </div>
     </div>
   );
 }

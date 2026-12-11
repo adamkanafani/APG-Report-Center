@@ -2412,3 +2412,47 @@ button.rt-button:hover:not(:disabled) {
   box-shadow: none;
   cursor: pointer;
 }
+
+/* The cover page's customer logo picker (combustion). */
+.customer-logo-picker {
+  margin-top: 22px;
+  max-width: 680px;
+}
+.customer-logo-picker h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.customer-logo-row {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+.customer-logo-box {
+  flex: none;
+  width: 200px;
+  height: 74px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  border: 1px solid #c9d8ee;
+  border-radius: 6px;
+  padding: 6px;
+  color: #7a8699;
+  font-size: 13px;
+}
+.customer-logo-box img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.customer-logo-note {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.customer-logo-error {
+  margin: 6px 0 0;
+  color: #c62828;
+  font-size: 13px;
+}

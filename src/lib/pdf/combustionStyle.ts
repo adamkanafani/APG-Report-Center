@@ -9,6 +9,7 @@ import type { JobScanResult, SectionScanResult } from "../ingest/scanJobFolder";
 import { findCustomerReport, findOwnReport } from "../draft/priorReport";
 import { toLongPath } from "../util/longPath";
 import { photoGroupOf } from "./photoGroups";
+import { savedCustomerLogo } from "./customerLogos";
 
 /**
  * The combustion team's report format (Transition Pieces, Liners, Caps, Flow Sleeves, ...). Their
@@ -172,9 +173,18 @@ async function metafileToPng(bytes: Buffer, ext: string, wPt: number, hPt: numbe
   return fs.readFile(`${base}.png`).catch(() => null);
 }
 
-/** The customer's logo for this job, from their last report with us (or this job's own deck),
- * when that deck carries one. Looked up once per job for the server session; null when none. */
-export function customerLogo(scan: Pick<JobScanResult, "jobRoot" | "metadata">): Promise<string | null> {
+/** The customer's logo for this job: one added on the cover page, else the one on their last
+ * report with us (or this job's own deck), looked up once per job for the server session; null
+ * when none. */
+export async function customerLogo(scan: Pick<JobScanResult, "jobRoot" | "metadata">): Promise<string | null> {
+  // One the tech rep added for this customer (customerLogos.ts) wins over their old reports'.
+  const saved = await savedCustomerLogo(scan.metadata.customer ?? "").catch(() => null);
+  if (saved) return saved;
+  return deckLogo(scan);
+}
+
+/** The logo on the customer's last report with us (or this job's own deck), or null. */
+export function deckLogo(scan: Pick<JobScanResult, "jobRoot" | "metadata">): Promise<string | null> {
   let p = logoCache.get(scan.jobRoot);
   if (!p) {
     p = (async () => {

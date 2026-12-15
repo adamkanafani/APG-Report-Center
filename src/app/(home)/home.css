@@ -364,6 +364,10 @@
 .usage-tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid #dde3ea; margin: 0 0 0.9rem; }
 .usage-tabs a { padding: 0.45rem 0.9rem; font-size: 0.9rem; font-weight: 600; color: #5a6676; text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .usage-tabs a[aria-current="page"] { color: #1a2433; border-bottom-color: #257de0; }
+.usage-tabs { flex-wrap: wrap; }
+.usage-tabs a:hover { color: #1a2433; }
+.usage-tab-count { display: inline-block; margin-left: 0.4rem; padding: 0 0.4rem; border-radius: 999px; background: #eef2f6; color: #5a6676; font-size: 0.75rem; font-weight: 600; }
+.usage-tab-count.warn { background: #fdecea; color: #b3261e; }
 .usage-sub { font-size: 0.82rem; color: #5a6676; margin: 0.25rem 0 0.5rem; }
 .usage-dim { color: #8a95a3; }
 .usage-roster-settings { font-size: 0.82rem; margin: 0 0 0.75rem; }
@@ -384,3 +388,11 @@
 .usage-legend span { display: inline-flex; align-items: center; gap: 0.35rem; }
 .usage-legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 .usage-empty { font-size: 0.85rem; color: #5a6676; }
+
+/* Latest activity, a month at a time with each week folded. */
+.usage-month h2 { margin: 1.1rem 0 0.4rem; }
+.usage-month:first-of-type h2 { margin-top: 0.2rem; }
+.usage-week { border: 1px solid #dde3ea; border-radius: 8px; margin: 0 0 0.5rem; padding: 0.1rem 0.7rem; }
+.usage-week > summary { cursor: pointer; padding: 0.45rem 0; font-weight: 600; font-size: 0.9rem; color: #1a2433; }
+.usage-week[open] > summary { border-bottom: 1px solid #eef2f6; margin-bottom: 0.4rem; }
+.usage-week .usage-tablewrap { margin-bottom: 0.5rem; }

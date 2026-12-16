@@ -8,6 +8,7 @@ import { REPAIR_LIST_SECTIONS } from "@/lib/pdf/renderReportHtml";
 import { compactDraft, engineeringSummaryDraft, ownIaDraftFor, priorDraftFor, repairRecommendationsDraft, repairSummaryDraft } from "@/lib/draft/autoDraft";
 import { reportKey } from "@/lib/state/selection";
 import { selectBestPhotos } from "@/lib/draft/photoSelect";
+import { fnRedraft } from "@/lib/fuelNozzle/fnDraft";
 
 /** Redraft one section. With an `instruction`, Claude revises the current text; without one the
  * section is rebuilt from scratch -- `source: "auto"` (default) starts from the last report of the
@@ -44,6 +45,12 @@ export async function POST(request: NextRequest) {
         const current = (fsText && jobState.sections[sectionId]?.compactContent) || jobState.sections[sectionId]?.content || "";
         content = await reviseSection({ title: section.title, currentDraft: current, instruction, ctx: { metadata: scanResult.metadata } });
         seededFrom = jobState.sections[sectionId]?.seededFrom;
+      } else if (scanResult.format === "fn") {
+        // Fuel nozzle write-ups start over from the last Word report of the same nozzle.
+        const draft = await fnRedraft(scanResult, sectionId);
+        if (!draft) return NextResponse.json({ error: "No earlier report of this nozzle was found on J: to draft from" }, { status: 400 });
+        content = draft.content;
+        seededFrom = draft.seededFrom;
       } else {
         const mode = source ?? "auto";
         const prior = mode === "auto" ? await priorDraftFor(scanResult) : null;

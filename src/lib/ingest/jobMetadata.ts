@@ -5,6 +5,7 @@ import { findCandidates } from "./matchSource";
 import { parseRouter } from "./parsers/router";
 import { parseSerialNumberList, readSerialListFrame } from "./parsers/serialNumberList";
 import { IA_ROUTER_RULES, REPAIR_ROUTER_RULES, SERIAL_LIST_RULES } from "../report-templates/vn-rules";
+import { fnMetadata } from "../fuelNozzle/fnJob";
 
 export interface JobMetadata {
   jobNumber: string;
@@ -262,7 +263,9 @@ function inferTurbineOEM(turbineModel: string): string {
 
 /** Each enrichment step is independently best-effort: a missing or unreadable source just leaves
  * that field to the folder-name fallback (or blank, for the tech rep to fill in on the cover). */
-export async function resolveJobMetadata(jobRoot: string, files: JobFile[]): Promise<JobMetadata> {
+export async function resolveJobMetadata(jobRoot: string, files: JobFile[], format?: "fn"): Promise<JobMetadata> {
+  // Fuel nozzle jobs on J: are named and laid out differently (fuelNozzle/fnJob.ts).
+  if (format === "fn") return fnMetadata(jobRoot, files, BLANK);
   const metadata = parseJobMetadataFromFolderName(jobRoot);
   const note = (source: string) => {
     if (!metadata.sources.includes(source)) metadata.sources.push(source);

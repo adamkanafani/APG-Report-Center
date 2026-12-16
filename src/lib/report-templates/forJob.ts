@@ -1,6 +1,16 @@
 import type { ReportTemplate, SectionConfig } from "./types";
 import { resolveReportTemplate } from "./index";
+import { fnFinalTemplate, fnIaTemplate } from "./fn-reports";
 import { loadJobState } from "../state/jobState";
+import { isFuelNozzleJob } from "../fuelNozzle/fnJob";
+
+/** The standard section list for this job and report type: the fuel nozzle reports for a job on
+ * J:\Jobs-Shop (fn-reports.ts), the I&A / Final Report otherwise. */
+export async function baseTemplateFor(jobRoot: string | undefined, reportType: string | undefined): Promise<ReportTemplate> {
+  const template = resolveReportTemplate(reportType);
+  if (jobRoot && (await isFuelNozzleJob(jobRoot))) return /repair|final/i.test(template.reportType) ? fnFinalTemplate : fnIaTemplate;
+  return template;
+}
 
 /** A tech-rep-added section: their own title over files they attach by hand (stored under
  * "_Manual Attachments/<id>/" like every other manual attachment), printed the same way as the
@@ -21,7 +31,7 @@ export function customSectionConfig(custom: { id: string; title: string }): Sect
  * added for this job and report type (see JobState.customSections). Every scan of a job goes
  * through here, so the review screen, the PowerPoint and both PDF exports see the same list. */
 export async function templateForJob(jobRoot: string, reportType: string | undefined): Promise<ReportTemplate> {
-  const template = resolveReportTemplate(reportType);
+  const template = await baseTemplateFor(jobRoot, reportType);
   const state = await loadJobState(jobRoot);
   const custom = state.customSections?.[template.reportType] ?? [];
   const titles = state.sectionTitles?.[template.reportType] ?? {};

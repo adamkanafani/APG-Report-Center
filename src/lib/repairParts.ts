@@ -34,6 +34,9 @@ export const REPAIR_PARTS: RepairPart[] = [
   { slug: "flow-sleeves", name: "Flow Sleeves", covers: "Flow sleeves", builder: VANES_NOZZLES_HREF, group: "Combustion", icon: "/repair-icons/flow-sleeves.svg" },
   { slug: "bullhorn-brackets", name: "Bullhorn Brackets", covers: "Bullhorn brackets", builder: VANES_NOZZLES_HREF, group: "Combustion", icon: "/repair-icons/bullhorn-brackets.svg" },
   { slug: "crossfire-tubes", name: "Crossfire Tubes", covers: "Crossfire tubes and retainers", builder: VANES_NOZZLES_HREF, group: "Combustion", icon: "/repair-icons/crossfire-tubes.svg" },
+  // Fuel nozzles (Nexgen -- Advanced Fuel Systems, J:\Jobs-Shop): their own Word report format,
+  // drafted from the last report of the same nozzle and printed the same way (lib/fuelNozzle).
+  { slug: "fuel-nozzles", name: "Fuel Nozzles", covers: "Nexgen fuel nozzles, end covers and support housings", builder: VANES_NOZZLES_HREF, group: "Combustion", icon: "/repair-icons/fuel-nozzles.svg" },
   { slug: "baskets-flame-tubes", name: "Baskets & Flame Tubes", covers: "Westinghouse baskets, V84 flame tubes and mixing chambers", builder: VANES_NOZZLES_HREF, group: "Combustion", icon: "/repair-icons/baskets.svg" },
 ];
 

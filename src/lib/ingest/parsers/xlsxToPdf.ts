@@ -27,7 +27,8 @@ const RENDER_SHEET_PS1 = `
 param(
   [Parameter(Mandatory=$true)][string]$InputPath,
   [Parameter(Mandatory=$true)][string]$SheetPattern,
-  [Parameter(Mandatory=$true)][string]$OutputPath
+  [Parameter(Mandatory=$true)][string]$OutputPath,
+  [string]$OwnSetup = "0"
 )
 $ErrorActionPreference = "Stop"
 $excel = New-Object -ComObject Excel.Application
@@ -49,9 +50,54 @@ try {
   # FitToPagesTall to 1: that squeezes every row onto one page no matter how many there are, which
   # is fine for a short form but crushes a long table (90+ rows) down to unreadably tiny text.
   # Leaving height unconstrained lets a tall sheet flow across as many pages as it actually needs.
-  $sheet.PageSetup.Zoom = $false
-  $sheet.PageSetup.FitToPagesWide = 1
-  $sheet.PageSetup.FitToPagesTall = $false
+  if ($OwnSetup -eq "1") {
+    # A form placed under its own heading (the fuel nozzle reports): the sheet's own scaling and
+    # page breaks, as its author set them up, near edge to edge and without Excel's page header
+    # or footer ("Page 1 of 1") -- the report's own letterhead and footer go round it.
+    $ps = $sheet.PageSetup
+    $m = $excel.InchesToPoints(0.15)
+    $ps.LeftMargin = $m; $ps.RightMargin = $m; $ps.TopMargin = $m; $ps.BottomMargin = $m
+    $ps.HeaderMargin = 0; $ps.FooterMargin = 0
+    $ps.LeftHeader = ""; $ps.CenterHeader = ""; $ps.RightHeader = ""
+    $ps.LeftFooter = ""; $ps.CenterFooter = ""; $ps.RightFooter = ""
+    # A line that closes a block of rows is often the TOP edge of the row after it, which prints
+    # on the next page when a page break falls between them -- leaving that page's form open along
+    # its bottom (20277's Gas Tip sheet, end covers 7-9). Copied onto the last row above each break
+    # (in Excel's memory only -- the workbook is never saved).
+    try {
+      $last = $sheet.UsedRange.Column + $sheet.UsedRange.Columns.Count - 1
+      foreach ($brk in @($sheet.HPageBreaks)) {
+        $r = $brk.Location.Row
+        if ($r -le 1) { continue }
+        for ($c = 1; $c -le $last; $c++) {
+          $top = $sheet.Cells.Item($r, $c).Borders.Item(8)
+          if ($top.LineStyle -ne -4142 -and $top.LineStyle -ne $null) {
+            $edge = $sheet.Cells.Item($r - 1, $c).Borders.Item(9)
+            if ($edge.LineStyle -eq -4142) { $edge.LineStyle = $top.LineStyle; $edge.Weight = $top.Weight; $edge.Color = $top.Color }
+          }
+        }
+      }
+    } catch { }
+    # No print area: the form ends at the first column that's empty and has no lines in it -- a
+    # lookup list kept off to the right (the ID sheet's serial / Nexgen # pairs) doesn't print.
+    if (-not $ps.PrintArea) {
+      $ur = $sheet.UsedRange
+      $r1 = $ur.Row; $c1 = $ur.Column; $rows = $ur.Rows.Count; $cols = $ur.Columns.Count
+      for ($c = 1; $c -lt $cols; $c++) {
+        $col = $sheet.Range($sheet.Cells($r1, $c1 + $c), $sheet.Cells($r1 + $rows - 1, $c1 + $c))
+        if ($excel.WorksheetFunction.CountA($col) -ne 0) { continue }
+        $lined = $false
+        foreach ($b in 8, 9, 12) { if ($col.Borders.Item($b).LineStyle -ne -4142) { $lined = $true } }
+        if ($lined -or $col.MergeCells -ne $false) { continue }
+        $ps.PrintArea = $sheet.Range($sheet.Cells(1, 1), $sheet.Cells($r1 + $rows - 1, $c1 + $c - 1)).Address()
+        break
+      }
+    }
+  } else {
+    $sheet.PageSetup.Zoom = $false
+    $sheet.PageSetup.FitToPagesWide = 1
+    $sheet.PageSetup.FitToPagesTall = $false
+  }
   $wb.ActiveSheet.ExportAsFixedFormat(0, $OutputPath)
 } finally {
   if ($wb) { $wb.Close($false) }
@@ -71,7 +117,7 @@ try {
  * (never throws) if that's unavailable or the conversion fails for any reason, so callers can
  * fall back to this app's own re-parsed table instead. Cached next to the source file (by
  * source-file mtime) so repeat report generations don't re-launch Excel every time. */
-export async function renderXlsxSheetToPdf(xlsxPath: string, sheetNamePattern: RegExp, cacheDir: string): Promise<string | null> {
+export async function renderXlsxSheetToPdf(xlsxPath: string, sheetNamePattern: RegExp, cacheDir: string, ownSetup = false): Promise<string | null> {
   const cacheName = `${path.basename(xlsxPath, path.extname(xlsxPath))}.pdf`;
   const outputPath = path.join(cacheDir, cacheName);
 
@@ -103,6 +149,8 @@ export async function renderXlsxSheetToPdf(xlsxPath: string, sheetNamePattern: R
         sheetNamePattern.source,
         "-OutputPath",
         outputPath,
+        "-OwnSetup",
+        ownSetup ? "1" : "0",
       ],
       { timeout: 60_000 }
     );

@@ -64,6 +64,8 @@ export interface JobScanResult {
   variant: "standard" | "fs";
   /** Whether to offer the FS version at all: a Calpine job, or one with FS copies of its sheets. */
   fsAvailable: boolean;
+  /** "fn": a fuel nozzle job (see ReportTemplate.format). */
+  format?: "fn";
 }
 
 const TABLE_PARSERS: Record<string, (path: string) => Promise<ParsedTable | null>> = {
@@ -327,6 +329,12 @@ async function scanFileBackedSection(
 
   if (section.generation === "attach-multi") return await scanMultiSection(section, files, base, formOrder, variant);
 
+  // A write-up drafted from the last report of the same part rather than from any file of this
+  // job's (the fuel nozzle reports' -- fn-reports.ts).
+  if (section.generation === "llm-narrative" && section.sourceRules.every((r) => r.kind === "jobMetadata")) {
+    return { ...base, status: "ready", statusReason: "Drafted from the last report of the same part.", matchedFiles: [] };
+  }
+
   if (section.generation === "llm-vision-select") {
     const folderRules = section.sourceRules.filter((r) => r.kind === "folderPattern");
     const folderMatches = findCandidates(folderRules, files);
@@ -564,7 +572,7 @@ function scanDependentSection(section: SectionConfig, resolved: Map<string, Sect
 
 export async function scanJobFolder(jobRoot: string, template: ReportTemplate): Promise<JobScanResult> {
   const files = await walkJobFolder(jobRoot);
-  const metadata = await resolveJobMetadata(jobRoot, files);
+  const metadata = await resolveJobMetadata(jobRoot, files, template.format);
 
   const resolved = new Map<string, SectionScanResult>();
 
@@ -608,5 +616,15 @@ export async function scanJobFolder(jobRoot: string, template: ReportTemplate): 
 
   const measurements = await readJobMeasurements(files);
   const fsAvailable = /calpine/i.test(`${path.basename(jobRoot)} ${metadata.customer}`) || files.some(isFs);
-  return { jobRoot, reportType: template.reportType, metadata, measurements, fileCount: files.length, sections, variant: template.variant ?? "standard", fsAvailable };
+  return {
+    jobRoot,
+    reportType: template.reportType,
+    metadata,
+    measurements,
+    fileCount: files.length,
+    sections,
+    variant: template.variant ?? "standard",
+    fsAvailable: template.format === "fn" ? false : fsAvailable,
+    ...(template.format ? { format: template.format } : {}),
+  };
 }

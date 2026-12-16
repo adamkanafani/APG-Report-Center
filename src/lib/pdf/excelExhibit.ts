@@ -40,9 +40,11 @@ async function pickSheet(xlsxPath: string, jobNumber: string): Promise<string | 
  * saved" when writing anywhere else under AppData\Local, e.g. next to the job-state files.) Returns
  * null if Excel isn't available or the print fails; the caller reports the file as skipped rather
  * than failing the whole report. */
-export async function excelExhibitToPdf(xlsxPath: string, jobNumber: string): Promise<string | null> {
-  const sheet = await pickSheet(xlsxPath, jobNumber);
-  const cacheDir = path.join(os.tmpdir(), "VNReportApp-rendered", crypto.createHash("sha256").update(xlsxPath).digest("hex").slice(0, 16));
+export async function excelExhibitToPdf(xlsxPath: string, jobNumber: string, sheetName?: string, ownSetup = false): Promise<string | null> {
+  const sheet = sheetName ?? (await pickSheet(xlsxPath, jobNumber));
+  // One cache folder per workbook -- and per sheet, when a caller prints more than one of its sheets.
+  const key = sheetName || ownSetup ? `${xlsxPath}\u0000${sheetName ?? ""}\u0000${ownSetup ? "own-setup-2" : ""}` : xlsxPath;
+  const cacheDir = path.join(os.tmpdir(), "VNReportApp-rendered", crypto.createHash("sha256").update(key).digest("hex").slice(0, 16));
   // Excel can't open a workbook whose full path is over 218 characters ("Unable to get the Open
   // property of the Workbooks class") -- and job folder paths routinely are, on T: and even more so
   // in a OneDrive copy. So Excel always opens a short-path copy in the cache folder, refreshed
@@ -60,5 +62,15 @@ export async function excelExhibitToPdf(xlsxPath: string, jobNumber: string): Pr
   } catch {
     return null;
   }
-  return renderXlsxSheetToPdf(source, sheet ? new RegExp(`^${escapeRegExp(sheet)}$`) : /.^/, cacheDir);
+  return renderXlsxSheetToPdf(source, sheet ? new RegExp(`^${escapeRegExp(sheet)}$`) : /.^/, cacheDir, ownSetup);
+}
+
+/** A workbook's visible sheet names, in order (empty when it can't be read). */
+export async function visibleSheets(xlsxPath: string): Promise<string[]> {
+  try {
+    const workbook = await loadWorkbook(xlsxPath);
+    return workbook.worksheets.filter((s) => s.state !== "hidden" && s.state !== "veryHidden").map((s) => s.name);
+  } catch {
+    return [];
+  }
 }

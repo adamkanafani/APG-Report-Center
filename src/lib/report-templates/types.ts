@@ -88,4 +88,6 @@ export interface ReportTemplate {
   sections: SectionConfig[];
   /** Standard or Fleet Service (FS) version -- set per job by templateForJob. */
   variant?: "standard" | "fs";
+  /** "fn": a fuel nozzle job on J:, drafted and printed in Nexgen's own format (lib/fuelNozzle). */
+  format?: "fn";
 }

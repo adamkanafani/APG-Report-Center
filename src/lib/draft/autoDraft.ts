@@ -1,4 +1,5 @@
 import path from "path";
+import { autoDraftFnJob } from "../fuelNozzle/fnDraft";
 import { promises as fs } from "fs";
 import { toLongPath } from "../util/longPath";
 import { measureCoverLayout } from "../pdf/coverLayout";
@@ -293,6 +294,8 @@ export function compactDraft(sectionId: string, state: JobState, prior: PriorDra
  * re-running this on a rescan is safe. Patches are applied in one batched write.
  */
 export async function autoDraftJob(scan: JobScanResult, template: ReportTemplate): Promise<void> {
+  // Fuel nozzle reports are drafted from the last Word report of the same nozzle (fuelNozzle/).
+  if (template.format === "fn") return autoDraftFnJob(scan, template);
   const jobRoot = scan.jobRoot;
   // Layout first (it's a separate state write, done once) -- the Repair Report learns from the last
   // Repair Report deck, the I&A from the last I&A deck.

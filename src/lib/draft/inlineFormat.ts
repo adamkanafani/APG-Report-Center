@@ -166,3 +166,51 @@ export function combustionStructure(text: string): string {
   }
   return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
+
+// ---- Lists: indented and numbered ------------------------------------------------------------
+// A list line is "- text" (a bullet) or "1. text" (numbered), two spaces in front per level of
+// indent: "1. Disassemble;" / "  - Match mark gas tip and end cover" / "    - OD". Flat "- " lists
+// read exactly as before.
+
+export interface ListLine {
+  level: number;
+  ordered: boolean;
+  number?: number;
+  text: string;
+}
+
+export function listLine(raw: string): ListLine | null {
+  const m = raw.replace(/\t/g, "  ").match(/^( *)(?:- |(\d{1,3})\. )(.*)$/);
+  if (!m) return null;
+  return { level: Math.min(4, Math.floor(m[1].length / 2)), ordered: m[2] !== undefined, number: m[2] ? Number(m[2]) : undefined, text: m[3] };
+}
+
+export function listLineMarkup(item: Pick<ListLine, "level" | "ordered" | "number" | "text">): string {
+  return `${"  ".repeat(item.level)}${item.ordered ? `${item.number ?? 1}. ` : "- "}${item.text}`;
+}
+
+/** A run of list lines as nested <ul> / <ol> HTML, each item's text through `render`. */
+export function listHtml(items: ListLine[], render: (text: string) => string, listClass = ""): string {
+  const cls = listClass ? ` class="${listClass}"` : "";
+  const open = (it: ListLine) => (it.ordered ? `<ol${cls}${it.number && it.number !== 1 ? ` start="${it.number}"` : ""}>` : `<ul${cls}>`);
+  const close = (s: { ordered: boolean }) => (s.ordered ? "</ol>" : "</ul>");
+  const stack: Array<{ level: number; ordered: boolean }> = [];
+  let html = "";
+  for (const it of items) {
+    while (stack.length && stack[stack.length - 1].level > it.level) html += `</li>${close(stack.pop()!)}`;
+    const top = stack[stack.length - 1];
+    if (top && top.level === it.level) {
+      html += "</li>";
+      if (top.ordered !== it.ordered) {
+        html += close(stack.pop()!) + open(it);
+        stack.push({ level: it.level, ordered: it.ordered });
+      }
+    } else {
+      html += open(it);
+      stack.push({ level: it.level, ordered: it.ordered });
+    }
+    html += `<li>${render(it.text) || "<br>"}`;
+  }
+  while (stack.length) html += `</li>${close(stack.pop()!)}`;
+  return html;
+}

@@ -1,4 +1,4 @@
-import { CALLOUT, combustionStructure, inlineHtml, isHeadingLine, stripInline } from "../draft/inlineFormat";
+import { CALLOUT, combustionStructure, inlineHtml, isHeadingLine, listHtml, listLine, stripInline, type ListLine } from "../draft/inlineFormat";
 import { boldTextWidth, wrapBold } from "./textMeasure";
 import { combustionOrder, combustionPhotoGroups, combustionTitle, customerLogo, isCombustion } from "./combustionStyle";
 import { DEFAULT_COVER_LAYOUT, type CoverLayout } from "./coverLayout";
@@ -135,30 +135,26 @@ function renderTable(table: ParsedTable, options?: { columnBlocks?: number; note
  * the start of a line gets bolded, and everything else is a plain paragraph — not one flowing
  * block of prose. Blank lines just separate groups; they don't need their own markup. Within a
  * line, **bold** / __underline__ / //italic// from the editor print as such (inlineFormat.ts). */
-function renderNarrative(text: string | undefined): string {
+export function renderNarrative(text: string | undefined): string {
   if (!text) return `<p class="missing">No draft generated yet for this section.</p>`;
 
   const parts: string[] = [];
-  let listOpen = false;
+  // Consecutive list lines (bullets, numbers, indented levels) print as one nested list.
+  let items: ListLine[] = [];
   const closeList = () => {
-    if (listOpen) {
-      parts.push("</ul>");
-      listOpen = false;
-    }
+    if (items.length) parts.push(listHtml(items, inlineHtml, "narrative-list"));
+    items = [];
   };
 
   for (const rawLine of text.split("\n")) {
+    const item = listLine(rawLine.trimEnd());
+    if (item) {
+      items.push(item);
+      continue;
+    }
     const line = rawLine.trim();
     if (!line) {
       closeList();
-      continue;
-    }
-    if (line.startsWith("- ")) {
-      if (!listOpen) {
-        parts.push(`<ul class="narrative-list">`);
-        listOpen = true;
-      }
-      parts.push(`<li>${inlineHtml(line.slice(2))}</li>`);
       continue;
     }
     closeList();
@@ -183,7 +179,7 @@ function renderNarrative(text: string | undefined): string {
  * renderer outright (a real failure hit while testing photo selection: ~90MB of source JPEGs
  * blew up the CDP connection puppeteer uses to load the page). 1200px on the long edge is more
  * than enough detail for a report exhibit. */
-async function photoToDataUri(absolutePath: string, crop?: unknown): Promise<string> {
+export async function photoToDataUri(absolutePath: string, crop?: unknown): Promise<string> {
   let image = sharp(absolutePath).rotate();
   // The tech rep's crop (see lib/photoCrop.ts): cut from the upright photo, then sized as usual --
   // its shape already matches the photo's spot on the page.
@@ -282,6 +278,10 @@ const REPORT_STYLES = (apgBlue: string, apgBarGray: string) => `
   .narrative-section p:not(.subhead) + .narrative-list { margin-top: 19.7pt; }
   .narrative-section .narrative-list li { position: relative; font-size: 15.5pt; font-weight: 400; }
   .narrative-section .narrative-list li::before { content: "•"; position: absolute; left: -22.6pt; }
+  .narrative-section ol.narrative-list { list-style: decimal; }
+  .narrative-section ol.narrative-list > li::before { content: none; }
+  .narrative-list .narrative-list { margin: 0; }
+  .narrative-section .narrative-list .narrative-list li::before { content: "o"; }
   .narrative-section .narrative-list + p { margin-top: 18pt; }
   .repairs-section .narrative-list li { font-size: 16pt; }
   .narrative-section p + .repairs-columns { margin-top: 19.7pt; }

@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { resolveReportTemplate } from "@/lib/report-templates";
+import { baseTemplateFor } from "@/lib/report-templates/forJob";
 import { mutateJobState, updateCustomSections } from "@/lib/state/jobState";
 
 /** Add / rename / delete a tech-rep-added section on one job's report (see JobState.customSections).
@@ -19,7 +19,7 @@ export async function POST(request: NextRequest) {
   if ((action === "add" || action === "rename") && !cleanTitle) return NextResponse.json({ error: "Give the section a title." }, { status: 400 });
   if (action !== "add" && !id) return NextResponse.json({ error: "id is required" }, { status: 400 });
 
-  const template = resolveReportTemplate(reportType);
+  const template = await baseTemplateFor(jobRoot, reportType);
 
   // A built-in section's divider title for this job (see JobState.sectionTitles) -- a blank title
   // goes back to the standard one.

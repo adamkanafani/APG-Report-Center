@@ -1240,20 +1240,34 @@ function MultiAttach({ jobRoot, section, onRefresh }: { jobRoot: string; section
   );
 }
 
+// A fuel nozzle report's job details table (fuelNozzle/fnRender.ts) -- the cover itself is the
+// title line (a "Cover title" row), the customer / site and the report name.
+const FN_COVER_FIELDS: typeof COVER_FIELD_ORDER = [
+  { key: "customer", label: "Customer", uiLabel: "Customer / site" },
+  { key: "customerPO", label: "Customer PO#" },
+  { key: "jobNumber", label: "Nexgen-AFS Job #" },
+  { key: "component", label: "Component Description" },
+  { key: "partNumbers", label: "Drawing #" },
+  { key: "date", label: "Report Date" },
+];
+
 function CoverEditor({
   jobRoot,
   section,
   metadata,
   patchSectionState,
+  fuelNozzle = false,
 }: {
   jobRoot: string;
   section: SectionWithState;
   metadata: JobScanResult["metadata"];
   patchSectionState: (sectionId: string, patch: Partial<SectionState>) => void;
+  fuelNozzle?: boolean;
 }) {
+  const COVER_FIELDS = fuelNozzle ? FN_COVER_FIELDS : COVER_FIELD_ORDER;
   // Keyed by section.id in SectionPanel below, so this remounts fresh if the job is rescanned.
   const initial: Record<string, string> = {};
-  for (const { key } of COVER_FIELD_ORDER) {
+  for (const { key } of COVER_FIELDS) {
     const raw = (section.state.fields?.[key as string] ?? (metadata[key] as string) ?? "").toString();
     initial[key as string] = key === "date" ? raw.split("T")[0] : raw;
   }
@@ -1268,7 +1282,7 @@ function CoverEditor({
   // "every fixed field in COVER_FIELD_ORDER's own order, then every custom field in the order they
   // were added" the first time a job's cover is opened (see SectionState.fieldOrder's own comment).
   const [rowOrder, setRowOrder] = useState<string[]>(() => {
-    const allKeys = [...COVER_FIELD_ORDER.map(({ key }) => key as string), ...customFields.map((f) => f.id)];
+    const allKeys = [...COVER_FIELDS.map(({ key }) => key as string), ...customFields.map((f) => f.id)];
     const placed = (section.state.fieldOrder ?? []).filter((k) => allKeys.includes(k));
     const rest = allKeys.filter((k) => !placed.includes(k));
     return [...placed, ...rest];
@@ -1329,7 +1343,7 @@ function CoverEditor({
     });
   };
 
-  const fixedByKey = new Map(COVER_FIELD_ORDER.map((f) => [f.key as string, f]));
+  const fixedByKey = new Map(COVER_FIELDS.map((f) => [f.key as string, f]));
   const customById = new Map(customFields.map((f) => [f.id, f]));
 
   return (
@@ -1538,12 +1552,14 @@ function SectionPanel({
   patchSectionState,
   reportType,
   variant,
+  fuelNozzle = false,
 }: {
   jobRoot: string;
   section: SectionWithState;
   metadata: JobScanResult["metadata"];
   reportType: ReportTypeId;
   variant: JobScanResult["variant"];
+  fuelNozzle?: boolean;
   onRefresh: () => void;
   onReviewed: (acknowledged: boolean) => void;
   onToggleExcluded: (excluded: boolean) => void;
@@ -1681,7 +1697,7 @@ function SectionPanel({
       {section.generation === "attach-as-is" && <AttachAsIs key={section.id} jobRoot={jobRoot} section={section} onRefresh={onRefresh} />}
       {section.generation === "attach-multi" && <MultiAttach key={section.id} jobRoot={jobRoot} section={section} onRefresh={onRefresh} />}
       {section.generation === "template" && (
-        <CoverEditor key={section.id} jobRoot={jobRoot} section={section} metadata={metadata} patchSectionState={patchSectionState} />
+        <CoverEditor key={section.id} jobRoot={jobRoot} section={section} metadata={metadata} patchSectionState={patchSectionState} fuelNozzle={fuelNozzle} />
       )}
     </div>
   );
@@ -2082,6 +2098,7 @@ export default function Home() {
           <SectionPanel
             // Remounted on a Standard / FS switch too, so ticks and text are that version's.
             key={`${selectedSection.id}-${scan.variant}`}
+            fuelNozzle={scan.format === "fn"}
             jobRoot={jobRoot}
             section={selectedSection}
             metadata={scan.metadata}

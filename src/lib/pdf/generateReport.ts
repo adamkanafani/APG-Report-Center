@@ -8,6 +8,7 @@ import { autoDraftJob } from "../draft/autoDraft";
 import { renderReportSegments } from "./renderReportHtml";
 import { htmlToPdf } from "./htmlToPdf";
 import { toLongPath } from "../util/longPath";
+import { generateFnReportPdf } from "../fuelNozzle/fnRender";
 
 const READ_RETRY_ATTEMPTS = 3;
 const READ_RETRY_DELAY_MS = 500;
@@ -59,6 +60,8 @@ export async function generateReportPdf(jobRoot: string, reportType?: string): P
   // draft generated yet". Sections that already have content are left alone.
   await autoDraftJob(scan, template);
   const state = await loadJobState(jobRoot);
+  // Fuel nozzle reports print in Nexgen's own format (fuelNozzle/fnRender.ts).
+  if (scan.format === "fn") return generateFnReportPdf(scan, state);
   const { segments, skippedAttachments } = await renderReportSegments(scan, state);
 
   // Build the report by rendering each HTML segment to its own small PDF (via puppeteer) and

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { inlineHtml, isHeadingLine, TEXT_COLORS } from "@/lib/draft/inlineFormat";
+import { inlineHtml, isHeadingLine, listHtml, listLine, listLineMarkup, TEXT_COLORS, type ListLine } from "@/lib/draft/inlineFormat";
 
 // A Word-style box for the narrative sections: Bold / Underline / Italic (buttons or Ctrl+B / U /
 // I), bullet lists and subheadings, shown as they'll print. What's saved is still the app's
@@ -28,25 +28,24 @@ type Run = Style & { text: string };
 /** Markup → the editor's HTML: <ul><li> for bullets, <p class="rt-heading"> for subheadings. */
 export function markupToHtml(markup: string): string {
   const out: string[] = [];
-  let list = false;
+  // Consecutive list lines (bullets, numbers, indented ones) become one nested list.
+  let items: ListLine[] = [];
+  const flush = () => {
+    if (items.length) out.push(listHtml(items, inlineHtml));
+    items = [];
+  };
   for (const raw of markup.split("\n")) {
+    const item = listLine(raw.trimEnd());
+    if (item) {
+      items.push(item);
+      continue;
+    }
+    flush();
     const line = raw.trim();
-    if (!line) {
-      if (list) out.push("</ul>");
-      list = false;
-      continue;
-    }
-    if (line.startsWith("- ")) {
-      if (!list) out.push("<ul>");
-      list = true;
-      out.push(`<li>${inlineHtml(line.slice(2)) || "<br>"}</li>`);
-      continue;
-    }
-    if (list) out.push("</ul>");
-    list = false;
+    if (!line) continue;
     out.push(`<p${isHeadingLine(line) ? ' class="rt-heading"' : ""}>${inlineHtml(line)}</p>`);
   }
-  if (list) out.push("</ul>");
+  flush();
   return out.join("") || "<p><br></p>";
 }
 
@@ -131,11 +130,22 @@ export function editorToMarkup(root: HTMLElement): string {
       const el = node as HTMLElement;
       if (isList(el)) {
         if (lines.length > 0 && lines[lines.length - 1] !== "") lines.push("");
-        el.querySelectorAll(":scope > li").forEach((li) => {
-          const text = blockText(li as HTMLElement).replace(/\s*\n\s*/g, " ").trim();
-          if (text) lines.push(`- ${text}`);
-          li.querySelectorAll(":scope > ul, :scope > ol").forEach((nested) => walk({ childNodes: [nested] } as unknown as Node));
-        });
+        // Nested lists one level in per list -- inside an item, or (Chrome's own Tab / indent)
+        // straight inside the outer list.
+        const walkList = (list: HTMLElement, level: number) => {
+          const ordered = list.nodeName === "OL";
+          let n = Number(list.getAttribute("start") ?? 1) || 1;
+          list.childNodes.forEach((child) => {
+            if (child.nodeType !== Node.ELEMENT_NODE) return;
+            const c = child as HTMLElement;
+            if (isList(c)) return walkList(c, level + 1);
+            if (c.nodeName !== "LI") return;
+            const text = blockText(c).replace(/\s*\n\s*/g, " ").trim();
+            if (text) lines.push(listLineMarkup({ level, ordered, number: n++, text }));
+            c.querySelectorAll(":scope > ul, :scope > ol").forEach((nested) => walkList(nested as HTMLElement, level + 1));
+          });
+        };
+        walkList(el, 0);
         lines.push("");
         return;
       }
@@ -157,7 +167,7 @@ export function editorToMarkup(root: HTMLElement): string {
 
 export function RichTextEditor({ initialValue, onChange, placeholder }: { initialValue: string; onChange: (markup: string) => void; placeholder?: string }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [active, setActive] = useState<Style & { list: boolean }>({ b: false, u: false, i: false, list: false });
+  const [active, setActive] = useState<Style & { list: boolean; numbered?: boolean }>({ b: false, u: false, i: false, list: false });
 
   useEffect(() => {
     // Set once per mount -- the parent remounts this (by key) when the text is replaced wholesale.
@@ -173,6 +183,7 @@ export function RichTextEditor({ initialValue, onChange, placeholder }: { initia
         u: document.queryCommandState("underline"),
         i: document.queryCommandState("italic"),
         list: document.queryCommandState("insertUnorderedList"),
+        numbered: document.queryCommandState("insertOrderedList"),
       });
     };
     document.addEventListener("selectionchange", update);
@@ -224,6 +235,7 @@ export function RichTextEditor({ initialValue, onChange, placeholder }: { initia
         {button(<em>I</em>, "Italic (Ctrl+I)", active.i, () => command("italic"))}
         <span className="rt-sep" />
         {button("• Bullets", "Bulleted list on / off", active.list, () => command("insertUnorderedList"))}
+        {button("1. Numbers", "Numbered list on / off (Tab / Shift+Tab moves a line in or out)", Boolean(active.numbered), () => command("insertOrderedList"))}
         {button("Heading", "Make this line a subheading (bold, underlined, ends with a colon)", false, toggleHeading)}
         <span className="rt-sep" />
         {button(<span className="rt-swatch" style={{ background: "#000000" }} />, "Black text", false, () => color("#000000"))}
@@ -239,6 +251,14 @@ export function RichTextEditor({ initialValue, onChange, placeholder }: { initia
         data-placeholder={placeholder}
         onFocus={() => document.execCommand("defaultParagraphSeparator", false, "p")}
         onInput={changed}
+        onKeyDown={(e) => {
+          // Tab / Shift+Tab moves a list line in or out a level (the browser would leave the box).
+          if (e.key !== "Tab" || e.ctrlKey || e.altKey || e.metaKey) return;
+          if (!document.queryCommandState("insertUnorderedList") && !document.queryCommandState("insertOrderedList")) return;
+          e.preventDefault();
+          document.execCommand(e.shiftKey ? "outdent" : "indent");
+          changed();
+        }}
         onPaste={(e) => {
           // Pasted Word / Outlook text keeps its bold, underline, italics, colours and bullets, nothing
           // else (fonts, sizes) -- run through the same markup the report prints from.

@@ -62,10 +62,11 @@ export async function fnMetadata(jobRoot: string, files: JobFile[], blank: Omit<
     sources: ["folder name"],
   };
 
-  // The PO: its own file in 1-Operations ("po 5248.pdf", "PO5248r1.pdf", "PO_APC11041332_SABIC...").
+  // The PO: its own file in 1-Operations ("po 5248.pdf", "PO5248r1.pdf", "PO_APC11041332_SABIC...",
+  // and filed-away copies: "zPO 6696r6.pdf", "zTAI-PO4082 Allied Power Group LLC.pdf").
   const po = files
     .filter((f) => f.folderPath.toLowerCase() === FN_OPERATIONS.toLowerCase() && f.ext === ".pdf")
-    .map((f) => f.baseName.match(/^po[\s#_-]*([A-Z]{0,4}\d[\dA-Z-]*?)(?:r\d+)?(?:[\s_.]|$)/i)?.[1])
+    .map((f) => f.baseName.match(/^z?(?:[A-Z]{2,5}-)?po[\s#_-]*([A-Z]{0,4}\d[\dA-Z-]*?)(?:r\d+)?(?:[\s_.]|$)/i)?.[1])
     .find(Boolean);
   if (po) {
     metadata.customerPO = po.toUpperCase();
@@ -86,7 +87,52 @@ export async function fnMetadata(jobRoot: string, files: JobFile[], blank: Omit<
       // left for the cover editor
     }
   }
+
+  // How many pieces, when the folder name doesn't say: the serial numbers logged on the
+  // identification sheet, or else on the pressure / leak test (21683's 30 flex hoses).
+  if (!metadata.quantity) {
+    const sheets = files.filter((f) => f.folderPath.toLowerCase() === FN_OPERATIONS.toLowerCase() && /^\.xls[xm]$/.test(f.ext) && !f.baseName.startsWith("~$"));
+    const pick = [idSheet, sheets.find((f) => /pressure\s*test|leak\s*test/i.test(f.baseName))];
+    for (const f of pick) {
+      const n = f ? await serialCount(f.absolutePath).catch(() => 0) : 0;
+      if (n > 0) {
+        metadata.quantity = String(n);
+        metadata.sources.push(`${f!.baseName} (serial numbers)`);
+        break;
+      }
+    }
+  }
   return metadata;
+}
+
+/** The entries under a "Serial #" heading, over the workbook's visible sheets. */
+async function serialCount(xlsxPath: string): Promise<number> {
+  const workbook = await loadWorkbook(xlsxPath);
+  let n = 0;
+  for (const sheet of workbook.worksheets) {
+    if (sheet.state !== "visible") continue;
+    let column = 0;
+    let headingRow = 0;
+    sheet.eachRow((row, r) => {
+      if (column) return;
+      row.eachCell((cell, c) => {
+        if (!column && /^serial\s*(#|no\.?|number)/i.test(cellText(cell).trim())) {
+          column = c;
+          headingRow = r;
+        }
+      });
+    });
+    if (!column) continue;
+    sheet.eachRow((row, r) => {
+      const cell = row.getCell(column);
+      // A merged entry counts once, at its top-left cell.
+      if (cell.isMerged && cell.master.address !== cell.address) return;
+      const t = r > headingRow ? cellText(cell).trim() : "";
+      // Not the form number each printed page repeats over the column (NAFS-7EA-SFN-0104).
+      if (t && /\d/.test(t) && !/^serial|^NAFS-|^F-\d|^job\b/i.test(t)) n++;
+    });
+  }
+  return n;
 }
 
 /** A GE / Siemens drawing number as the ID sheets log them: "100N680-01", "119E5862G0001", "1A12345P001". */

@@ -97,9 +97,12 @@ export interface FnPriorReport {
  * than one ("... Inspection Report PO# 5248.docx"). Not a flow test or warranty report. */
 async function reportIn(dir: string, kind: "ia" | "repair"): Promise<string | null> {
   const ops = path.join(dir, FN_OPERATIONS);
-  const names = (await fs.readdir(toLongPath(ops)).catch(() => [] as string[])).filter(
-    (n) => /\.docx$/i.test(n) && !n.startsWith("~$") && (kind === "ia" ? /inspection\s*report|I&A\s*report/i : /repair\s*report|final\s*report/i).test(n)
-  );
+  const docs = (await fs.readdir(toLongPath(ops)).catch(() => [] as string[])).filter((n) => /\.docx$/i.test(n) && !n.startsWith("~$"));
+  const repair = /repair\s*report|final\s*report/i;
+  // The Inspection Report -- or, for a job that only gets tested, its one report under its own name
+  // ("GE7EA Flex-Line Pressure Test Report", "Flex hoses Pressure Test Report").
+  const inspection = docs.filter((n) => /inspection\s*report|I&A\s*report/i.test(n));
+  const names = kind === "repair" ? docs.filter((n) => repair.test(n)) : inspection.length ? inspection : docs.filter((n) => /\breport\b/i.test(n) && !repair.test(n));
   if (names.length === 0) return null;
   const dated = await Promise.all(names.map(async (n) => ({ n, t: (await fs.stat(toLongPath(path.join(ops, n))).catch(() => null))?.mtimeMs ?? 0 })));
   return path.join(ops, dated.sort((a, b) => b.t - a.t)[0].n);
@@ -149,6 +152,13 @@ export interface FnDraft {
   recommendations?: string;
   /** The headings over their forms, in order ("Receiving Identification", "Incoming Flow Test", ...). */
   formHeadings: string[];
+  /** Each write-up's own heading as that report words it ("Summary of Inspection Findings",
+   * "Repair Scope of Work"). */
+  headings: Partial<Record<"scope" | "findings" | "recommendations", string>>;
+  /** Write-ups that carry on down the page after the one before rather than starting a page of
+   * their own -- a flex hose report's scope, findings and repair scope share one page; a fuel
+   * nozzle's each have their own. */
+  samePage: Partial<Record<"scope" | "findings" | "recommendations", boolean>>;
   /** The customer's logo off the cover (the first picture), as a data URI. */
   logo?: string;
   source: string;
@@ -218,7 +228,11 @@ async function readNow(file: string): Promise<FnDraft> {
   const body = doc.slice(doc.indexOf("<w:body>"));
   const blocks = body.match(/<w:tbl>[\s\S]*?<\/w:tbl>|<w:p[ >][\s\S]*?<\/w:p>/g) ?? [];
 
-  const draft: FnDraft = { coverLines: [], info: {}, formHeadings: [], source: path.basename(file) };
+  const draft: FnDraft = { coverLines: [], info: {}, formHeadings: [], headings: {}, samePage: {}, source: path.basename(file) };
+  // A page break since the last write-up heading: a page-break run, "page break before", or a
+  // section break.
+  let broke = false;
+  const breaks = (b: string) => /w:type="page"|<w:pageBreakBefore(?: w:val="(?:1|true|on)")?\/>|<w:sectPr/.test(b);
   type Part = "cover" | "abstract" | "scope" | "findings" | "recommendations" | "forms" | "photos" | "other";
   let part: Part = "cover";
   let seenTable = false;
@@ -228,6 +242,7 @@ async function readNow(file: string): Promise<FnDraft> {
 
   for (const block of blocks) {
     if (block.startsWith("<w:tbl>")) {
+      if (breaks(block)) broke = true;
       // The first table is the job details: two columns, label | value.
       if (!seenTable) {
         for (const row of block.match(/<w:tr[ >][\s\S]*?<\/w:tr>/g) ?? []) {
@@ -265,8 +280,15 @@ async function readNow(file: string): Promise<FnDraft> {
         part = "forms";
         if (!draft.formHeadings.includes(text)) draft.formHeadings.push(text);
       }
+      if ((part === "scope" || part === "findings" || part === "recommendations") && !draft.headings[part]) {
+        draft.headings[part] = text;
+        // The scope follows the letter's page; the other two follow the write-up before them.
+        if (part !== "scope") draft.samePage[part] = !broke && !breaks(block);
+      }
+      broke = false;
       continue;
     }
+    if (breaks(block)) broke = true;
     if (!(part in lines)) continue;
 
     // Numbered and bulleted list items: "1. ..." for a numbered top level, "- ..." otherwise.

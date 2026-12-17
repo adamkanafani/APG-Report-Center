@@ -12,6 +12,10 @@ import { findFnOwnReport, findFnPrior, readFnDraft, type FnDraft, type FnPriorRe
  * field so it can be edited with the rest of the cover. */
 export const FN_TITLE_FIELD = "fnTitle";
 
+/** The report's own name, on the cover and over the job details ("Inspection Report", or a tested
+ * part's "Pressure Test Report") -- off the last report of the same part, editable on the cover. */
+export const FN_REPORT_FIELD = "fnReportName";
+
 /** The most photos the automatic pick puts in (six pages); the tech rep can add more. */
 const FN_MAX_PHOTOS = 36;
 
@@ -32,7 +36,30 @@ function withThisJob(text: string, prior: FnPriorReport, draft: FnDraft, scan: J
   if (prior.jobNumber && scan.metadata.jobNumber) out = out.replace(new RegExp(`\\b${prior.jobNumber}\\b`, "g"), scan.metadata.jobNumber);
   const po = Object.entries(draft.info).find(([k]) => /PO\b|purchase order/i.test(k))?.[1]?.trim();
   if (po && scan.metadata.customerPO && !/^tbd$/i.test(scan.metadata.customerPO)) out = out.replace(new RegExp(escapeRe(po), "g"), scan.metadata.customerPO);
-  return out;
+  return withThisCount(out, draft, Number(scan.metadata.quantity) || 0);
+}
+
+const ONES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
+const TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+function numberWords(n: number): string {
+  if (n < 20) return ONES[n];
+  if (n < 100) return TENS[Math.floor(n / 10)] + (n % 10 ? `-${ONES[n % 10]}` : "");
+  return `${ONES[Math.floor(n / 100)]} hundred${n % 100 ? ` ${numberWords(n % 100)}` : ""}`;
+}
+
+/** The last job's piece count swapped for this one's: their letter writes it "Sixty-five (65)" and
+ * the findings "Flex lines (65) Pass". The last job's count is the one its letter spells out. */
+function withThisCount(text: string, draft: FnDraft, count: number): string {
+  if (!count || count > 999) return text;
+  const words = "(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|hundred|and)[\\s-]*)+";
+  const spelled = new RegExp(`\\b(${words})\\((\\d{1,3})\\)`, "i");
+  const theirs = (draft.abstract ?? "").match(spelled) ?? text.match(spelled);
+  const old = theirs?.[2];
+  if (!old || Number(old) === count) return text;
+  const word = numberWords(count);
+  return text
+    .replace(new RegExp(`\\b${words}\\(${old}\\)`, "gi"), (m) => `${/^[A-Z]/.test(m) ? word[0].toUpperCase() + word.slice(1) : word} (${count})`)
+    .replace(new RegExp(`\\(${old}\\)`, "g"), `(${count})`);
 }
 
 const label = (prior: FnPriorReport, kind: string) => `Job ${prior.jobNumber}'s ${kind} (${prior.customer})`;
@@ -56,16 +83,19 @@ async function fnSources(scan: JobScanResult, repair: boolean): Promise<Sources>
   return { ia, rr, own };
 }
 
-function fnSectionDraft(id: string, { ia, rr, own }: Sources, scan: JobScanResult, repair: boolean): { content: string; seededFrom: string } | null {
+function fnSectionDraft(id: string, { ia, rr, own }: Sources, scan: JobScanResult, repair: boolean): { content: string; seededFrom: string; heading?: string; samePage?: boolean } | null {
   const key = FROM[id];
   if (!key) return null;
   const order = !repair ? [ia] : id === "fnAbstractFinal" || id === "fnRecommendations" ? [rr, own, ia] : [own, rr, ia];
   const source = order.find((s) => s?.d?.[key]);
   if (!source?.d) return null;
   const isOwn = source === own;
+  const part = key === "abstract" ? undefined : key;
   return {
     content: isOwn ? source.d[key]! : withThisJob(source.d[key]!, source.p, source.d, scan),
     seededFrom: isOwn ? "This job's Inspection Report" : label(source.p, repair && source === rr ? "Repair Report" : "Inspection Report"),
+    heading: part ? source.d.headings?.[part] : undefined,
+    samePage: part ? source.d.samePage?.[part] : undefined,
   };
 }
 
@@ -94,7 +124,7 @@ export async function autoDraftFnJob(scan: JobScanResult, template: ReportTempla
     if (!untouched(id)) continue;
     const draft = fnSectionDraft(id, sources, scan, repair);
     patches[id] = draft
-      ? { content: draft.content, seededFrom: draft.seededFrom, draftError: undefined, lastGeneratedAt: stamp }
+      ? { content: draft.content, seededFrom: draft.seededFrom, fnHeading: draft.heading, fnSamePage: draft.samePage, draftError: undefined, lastGeneratedAt: stamp }
       : { draftError: "No earlier report of this nozzle was found on J: — write this section, or paste it in from Word." };
   }
 
@@ -109,6 +139,11 @@ export async function autoDraftFnJob(scan: JobScanResult, template: ReportTempla
     if (best && !customFields.some((f) => f.id === FN_TITLE_FIELD) && best.coverLines[0]) {
       customFields.unshift({ id: FN_TITLE_FIELD, label: "Cover title", value: best.coverLines[0] });
     }
+    // The report's name from the last report of the same kind (a Repair Report's from a Repair
+    // Report, never from this job's Inspection Report).
+    const sameKind = (repair ? rr : ia)?.d;
+    const reportName = sameKind?.coverLines.slice(1).reverse().find((l) => /\breport$/i.test(l));
+    if (reportName && !customFields.some((f) => f.id === FN_REPORT_FIELD)) customFields.push({ id: FN_REPORT_FIELD, label: "Report title", value: reportName });
     const info = (k: RegExp) => (best ? Object.entries(best.info).find(([label]) => k.test(label))?.[1]?.trim() : undefined);
     if (!fields.customer?.trim() && sameCustomer && info(/^customer$/i)) fields.customer = info(/^customer$/i)!;
     if (!fields.component?.trim() && info(/component/i)) fields.component = info(/component/i)!;

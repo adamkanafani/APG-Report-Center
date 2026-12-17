@@ -7,11 +7,12 @@ import { effectiveMultiSelection } from "../state/selection";
 import { photoPick } from "../pdf/photoGroups";
 import { photoToDataUri, renderNarrative, reportSections, sectionText } from "../pdf/renderReportHtml";
 import { excelExhibitToPdf, visibleSheets } from "../pdf/excelExhibit";
+import { emptyFormPages } from "../pdf/blankPages";
 import { renderPdf } from "../pdf/htmlToPdf";
 import { savedCustomerLogo } from "../pdf/customerLogos";
 import { toLongPath } from "../util/longPath";
 import { findFnOwnReport, findFnPrior, readFnDraft } from "./fnPrior";
-import { FN_TITLE_FIELD } from "./fnDraft";
+import { FN_REPORT_FIELD, FN_TITLE_FIELD } from "./fnDraft";
 
 // A fuel nozzle report printed the way Nexgen's Word reports are (Pelican Power 20277, Brian
 // Nacol's Inspection Report and Juan Mares' Repair Report): Letter pages, the Nexgen letterhead and
@@ -89,7 +90,7 @@ export function fnFormHeading(baseName: string, stage: "incoming" | "final"): st
     [/^nd[te]\b/i, "NDE Inspection"],
     [/flange face/i, "Flange Face Inspection"],
     [/rocket/i, "Rocket Inspection"],
-    [/pressure test/i, "Pressure Test"],
+    [/pressure test|leak test/i, "Pressure Test"],
   ];
   if (final && /^gas tips?$/i.test(name)) return "Final Gas Tip Dimensional Inspection";
   const hit = known.find(([re]) => re.test(name));
@@ -146,12 +147,21 @@ async function sectionForms(section: SectionScanResult, scan: JobScanResult, sta
         skipped.push(file.relativePath);
         continue;
       }
-      const doc = await PDFDocument.load(new Uint8Array(await fs.readFile(toLongPath(item.pdf))), { ignoreEncryption: true }).catch(() => null);
+      const bytes = new Uint8Array(await fs.readFile(toLongPath(item.pdf)));
+      const doc = await PDFDocument.load(bytes, { ignoreEncryption: true }).catch(() => null);
       if (!doc) {
         skipped.push(file.relativePath);
         continue;
       }
-      for (let i = 0; i < doc.getPageCount(); i++) out.push({ heading: i === 0 ? item.heading : "", pdf: item.pdf, page: i, rank: rank(item.heading, file.baseName, n) + i / 1e6 });
+      // Pages with nothing filled in are left out, as their techs do; the heading goes on the
+      // first page that's kept.
+      const empty = await emptyFormPages(bytes);
+      let first = true;
+      for (let i = 0; i < doc.getPageCount(); i++) {
+        if (empty.has(i)) continue;
+        out.push({ heading: first ? item.heading : "", pdf: item.pdf, page: i, rank: rank(item.heading, file.baseName, n) + i / 1e6 });
+        first = false;
+      }
     }
   }
   return section.custom ? out : out.sort((a, b) => a.rank - b.rank);
@@ -285,6 +295,7 @@ const STYLES = `
   * { box-sizing: border-box; }
   body { margin: 0; font-family: Calibri, Carlito, "Segoe UI", Arial, sans-serif; font-size: 12pt; color: #000; line-height: 1.15; }
   .page { break-after: page; }
+  .fn-gap { height: 18pt; }
   .page:last-child { break-after: auto; }
   h1.fn-heading { font-size: 18pt; font-weight: 700; text-align: center; margin: 0.08in 0 0.2in; }
   .cover { text-align: center; }
@@ -366,10 +377,15 @@ export async function generateFnReportPdf(scan: JobScanResult, state: JobState):
   const field = (k: string) => (cover?.fields?.[k] ?? "").trim() || String((scan.metadata as unknown as Record<string, unknown>)[k] ?? "").trim();
   const po = /^tbd$/i.test(field("customerPO")) ? "" : field("customerPO");
   const jobNumber = field("jobNumber") || scan.metadata.jobNumber;
-  const title = cover?.customFields?.find((f) => f.id === FN_TITLE_FIELD)?.value?.trim() || [scan.metadata.turbineModel, scan.metadata.part].filter(Boolean).join(" ");
+  const custom = (id: string) => cover?.customFields?.find((f) => f.id === id)?.value?.trim() ?? "";
+  // No title from an earlier report: the model and the part -- without the model twice when the
+  // folder name already starts with it ("21683 F7EA Flex hoses").
+  const model = scan.metadata.turbineModel;
+  const title = custom(FN_TITLE_FIELD) || (model && !scan.metadata.part.toUpperCase().includes(model.toUpperCase()) ? `${model} ${scan.metadata.part}` : scan.metadata.part);
+  const reportName = custom(FN_REPORT_FIELD) || scan.reportType;
   const site = field("customer");
   const renamed = state.sectionTitles?.[scan.reportType] ?? {};
-  const titleOf = (s: SectionScanResult) => renamed[s.id] || s.title;
+  const titleOf = (s: SectionScanResult) => renamed[s.id] || state.sections[s.id]?.fnHeading || s.title;
   const skipped: string[] = [];
 
   // Cover.
@@ -381,7 +397,7 @@ export async function generateFnReportPdf(scan: JobScanResult, state: JobState):
     <div class="logo">${logo ? `<img src="${logo}" />` : ""}</div>
     <div class="t1">${esc(title)}</div>
     ${site ? `<div class="t2">${esc(site)}</div>` : ""}
-    <div class="t3">${esc(scan.reportType)}</div>
+    <div class="t3">${esc(reportName)}</div>
     ${coverPhoto ? `<div class="photo"><img src="${coverPhoto}" /></div>` : ""}
   </div>`;
 
@@ -400,22 +416,35 @@ export async function generateFnReportPdf(scan: JobScanResult, state: JobState):
     ["Component Description", field("component") || scan.metadata.part],
     ["Drawing #", field("partNumbers")],
     ["Report Date", longDate(cover?.fields?.date)],
-    ...(cover?.customFields ?? []).filter((f) => f.id !== FN_TITLE_FIELD && f.value.trim()).map((f) => [f.label, f.value] as [string, string]),
+    ...(cover?.customFields ?? []).filter((f) => f.id !== FN_TITLE_FIELD && f.id !== FN_REPORT_FIELD && f.value.trim()).map((f) => [f.label, f.value] as [string, string]),
   ];
   const infoTable = `<table class="fn-info">${infoRows
     .filter(([, v], i) => i === 0 || v.trim())
     .map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v).replace(/\n/g, "<br>")}</td></tr>`)
     .join("")}</table>`;
 
+  // Which page (count of the current html chunk) the last write-up went on, so the next one can
+  // carry on below it.
+  let lastWriteUp = 0;
   for (const section of reportSections(scan, state)) {
     const id = section.id;
     if (id === "coverPhoto") continue;
+    if (section.generation !== "llm-narrative" || /^fnAbstract/.test(id)) lastWriteUp = 0;
     if (section.generation === "llm-narrative") {
       const text = sectionText(scan, state, id);
       if (/^fnAbstract/.test(id)) {
-        html(`<div class="page"><h1 class="fn-heading">${esc(titleOf(section))}</h1>${infoTable}<div class="fn-text fn-abstract">${renderNarrative(text)}</div></div>`);
+        html(`<div class="page"><h1 class="fn-heading">${esc(renamed[section.id] || (custom(FN_REPORT_FIELD) ? reportName : section.title))}</h1>${infoTable}<div class="fn-text fn-abstract">${renderNarrative(text)}</div></div>`);
       } else if (text?.trim()) {
-        html(`<div class="page"><h1 class="fn-heading">${esc(titleOf(section))}</h1><div class="fn-text">${renderNarrative(text)}</div></div>`);
+        const body = `<h1 class="fn-heading">${esc(titleOf(section))}</h1><div class="fn-text">${renderNarrative(text)}</div>`;
+        // Carrying on down the page after the write-up before it, the way that report laid it out.
+        const last = chunks[chunks.length - 1];
+        if (state.sections[id]?.fnSamePage && lastWriteUp && last.kind === "html" && last.pages.length === lastWriteUp) {
+          last.pages[last.pages.length - 1] = last.pages[last.pages.length - 1].replace(/<\/div>$/, `<div class="fn-gap"></div>${body}</div>`);
+        } else {
+          html(`<div class="page">${body}</div>`);
+        }
+        const now = chunks[chunks.length - 1];
+        lastWriteUp = now.kind === "html" ? now.pages.length : 0;
       }
       continue;
     }

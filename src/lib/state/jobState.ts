@@ -61,6 +61,10 @@ export interface SectionState {
   coverLayout?: import("../pdf/coverLayout").CoverLayout;
   /** True once a human has looked at this section and accepted it, even if status was
    * "needs-attention" or "missing" — lets "Generate Report" proceed deliberately. */
+  /** Nexgen reports: this write-up's heading as the last report of the part worded it, and whether
+   * it carries on down the page after the write-up before it (see FnDraft.headings / samePage). */
+  fnHeading?: string;
+  fnSamePage?: boolean;
   acknowledged?: boolean;
   lastGeneratedAt?: string;
   /** For narrative sections: where the current draft's wording came from when it was started from

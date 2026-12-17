@@ -1,6 +1,7 @@
 import { promises as fs } from "fs";
 import { buildReportRecord, writeReportRecord } from "../draft/reportRecord";
 import { PDFDocument } from "pdf-lib";
+import { pagesToKeep } from "./blankPages";
 import { scanJobFolder } from "../ingest/scanJobFolder";
 import { templateForJob } from "../report-templates/forJob";
 import { loadJobState } from "../state/jobState";
@@ -40,7 +41,7 @@ async function readFileWithRetry(sourcePath: string): Promise<Buffer> {
   throw new Error(`Couldn't read "${sourcePath}" after ${READ_RETRY_ATTEMPTS} attempts (${reason}). This is usually a dropped connection to a network drive -- browse to the file in File Explorer to reconnect it, then try generating the report again.`);
 }
 
-/** Copies every page of a source PDF onto `doc`, in order. Used for every real completed form or
+/** Copies the pages of a source PDF onto `doc`, in order. Used for every real completed form or
  * after-the-fact exhibit renderReportSegments interleaves as a "pdf" segment -- each one's pages
  * land exactly where our own table/placeholder would have gone, by construction. */
 export async function appendPdfPages(doc: PDFDocument, sourcePath: string): Promise<void> {
@@ -48,7 +49,9 @@ export async function appendPdfPages(doc: PDFDocument, sourcePath: string): Prom
   // pdf-lib's load() rejects a Node Buffer outright ("provide binary data as Uint8Array, rather
   // than Buffer") despite Buffer being a Uint8Array subclass -- normalize explicitly.
   const srcDoc = await PDFDocument.load(new Uint8Array(bytes));
-  const pages = await doc.copyPages(srcDoc, srcDoc.getPageIndices());
+  // Less the empty pages a long form runs on to (blankPages.ts).
+  const keep = (await pagesToKeep(new Uint8Array(bytes))) ?? srcDoc.getPageIndices();
+  const pages = await doc.copyPages(srcDoc, keep);
   pages.forEach((p) => doc.addPage(p));
 }
 

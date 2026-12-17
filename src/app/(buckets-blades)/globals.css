@@ -584,8 +584,14 @@ button.generate-report:active:not(:disabled) {
   background: rgba(255, 255, 255, 0.92);
   border: 1px solid rgba(255, 255, 255, 0.8);
   border-radius: 16px;
-  padding: 36px 48px;
+  padding: 36px 32px;
   box-shadow: 0 24px 60px rgba(3, 12, 30, 0.3);
+  /* One fixed size on every part's screen: the line under "Generating report..." changes every few
+     seconds, and the card mustn't grow and shrink around it. */
+  box-sizing: border-box;
+  width: 360px;
+  height: 250px;
+  justify-content: center;
 }
 
 /* A little larger here than the 50px default -- this card is the whole point of focus on
@@ -607,7 +613,10 @@ button.generate-report:active:not(:disabled) {
   font-size: 13px;
   color: #33507a;
   text-align: center;
-  max-width: 32ch;
+  width: 100%;
+  line-height: 1.4;
+  /* Room for two lines whether the current one needs one or two. */
+  height: 2.8em;
 }
 
 .preview-table {

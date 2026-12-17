@@ -28,16 +28,33 @@ param(
   [Parameter(Mandatory=$true)][string]$InputPath,
   [Parameter(Mandatory=$true)][string]$SheetPattern,
   [Parameter(Mandatory=$true)][string]$OutputPath,
-  [string]$OwnSetup = "0"
+  [string]$OwnSetup = "0",
+  [string]$PidPath = ""
 )
 $ErrorActionPreference = "Stop"
+$before = @(Get-Process EXCEL -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
 $excel = New-Object -ComObject Excel.Application
+# Which Excel this is, so the app can end it if it hangs (renders run one at a time, so the one new
+# EXCEL process is ours).
+if ($PidPath) { @(Get-Process EXCEL -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id } | ForEach-Object { $_.Id }) -join "," | Set-Content -Path $PidPath }
 $excel.Visible = $false
 $excel.DisplayAlerts = $false
 $excel.AskToUpdateLinks = $false
 $wb = $null
 $sheet = $null
 try {
+  # Print through "Microsoft Print to PDF" rather than the computer's default printer: page setup
+  # and export go through the printer's driver, and a slow or offline default (OneNote's "Protected"
+  # printer) has left Excel stuck on a hidden "Printer Setup" box until the print timed out (21839,
+  # 21611). Excel only -- the Windows default printer isn't changed. Needs a workbook open first.
+  try {
+    $port = (Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Devices' -ErrorAction Stop).'Microsoft Print to PDF'
+    if ($port) {
+      $blank = $excel.Workbooks.Add()
+      $excel.ActivePrinter = "Microsoft Print to PDF on " + ($port -split ",")[-1]
+      $blank.Close($false)
+    }
+  } catch { }
   $wb = $excel.Workbooks.Open($InputPath, 0, $true, [Type]::Missing, [Type]::Missing, [Type]::Missing, $true)
   foreach ($ws in $wb.Worksheets) {
     if ($ws.Name -match $SheetPattern) { $sheet = $ws; break }
@@ -107,6 +124,13 @@ try {
   [System.Runtime.InteropServices.Marshal]::ReleaseComObject($excel) | Out-Null
   [System.GC]::Collect()
   [System.GC]::WaitForPendingFinalizers()
+  # Excel lingers after Quit (it can't finish closing while this script still holds it), and the
+  # next print starting beside it is asking for trouble. The PDF is written by now, so end it.
+  if ($PidPath -and (Test-Path $PidPath)) {
+    foreach ($id in ((Get-Content $PidPath) -split ",")) {
+      if ($id -match '^[0-9]+$') { Stop-Process -Id ([int]$id) -Force -ErrorAction SilentlyContinue }
+    }
+  }
 }
 `;
 
@@ -129,10 +153,26 @@ export async function renderXlsxSheetToPdf(xlsxPath: string, sheetNamePattern: R
     return null; // source file vanished mid-scan, etc.
   }
 
-  await fs.mkdir(cacheDir, { recursive: true });
-  const scriptPath = path.join(cacheDir, ".render-sheet.ps1");
+  // One retry: Excel now and then stalls on a print that goes through fine the next time (21839's
+  // Serial Number List, printed in 3-20 s on every try after the one that hung).
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const pdf = await oneAtATime(() => renderOnce(xlsxPath, sheetNamePattern, outputPath, cacheDir, ownSetup));
+    if (pdf) return pdf;
+  }
+  return null;
+}
 
+async function renderOnce(xlsxPath: string, sheetNamePattern: RegExp, outputPath: string, cacheDir: string, ownSetup: boolean): Promise<string | null> {
+  await fs.mkdir(cacheDir, { recursive: true });
+  // Excel opens its own throwaway copy: a copy of Excel that hung on an earlier print can hold
+  // the file it had open, and a second Excel opening that same file then waits on it ("file in
+  // use") until it too times out -- every print after the first hang failing one by one.
+  const tag = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const scriptPath = path.join(cacheDir, `.render-sheet-${tag}.ps1`);
+  const pidPath = path.join(cacheDir, `.render-sheet-${tag}.pid`);
+  const working = path.join(cacheDir, `render-${tag}${path.extname(xlsxPath)}`);
   try {
+    await fs.copyFile(toLongPath(xlsxPath), working);
     await fs.writeFile(scriptPath, RENDER_SHEET_PS1, "utf8");
     await execFileAsync(
       "powershell.exe",
@@ -144,13 +184,15 @@ export async function renderXlsxSheetToPdf(xlsxPath: string, sheetNamePattern: R
         "-File",
         scriptPath,
         "-InputPath",
-        xlsxPath,
+        working,
         "-SheetPattern",
         sheetNamePattern.source,
         "-OutputPath",
         outputPath,
         "-OwnSetup",
         ownSetup ? "1" : "0",
+        "-PidPath",
+        pidPath,
       ],
       { timeout: 60_000 }
     );
@@ -158,8 +200,24 @@ export async function renderXlsxSheetToPdf(xlsxPath: string, sheetNamePattern: R
     return outputPath;
   } catch (err) {
     console.error(`Excel render failed for "${xlsxPath}":`, err);
+    await endHungExcel(pidPath);
     return null; // no Excel installed, it hung/errored, etc. -- caller falls back to our own table
   } finally {
-    await fs.rm(scriptPath, { force: true }).catch(() => {});
+    for (const f of [scriptPath, pidPath, working]) await fs.rm(f, { force: true }).catch(() => {});
   }
+}
+
+/** Prints run one after another, so two reports generated at once never have two Excels printing
+ * side by side. */
+let queue: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(task: () => Promise<T>): Promise<T> {
+  const run = queue.then(task, task);
+  queue = run.catch(() => {});
+  return run;
+}
+
+/** Ends the Excel a timed-out print started, so it doesn't sit in the background holding files. */
+async function endHungExcel(pidPath: string) {
+  const ids = (await fs.readFile(pidPath, "utf8").catch(() => "")).split(/[,\s]+/).filter((id) => /^\d+$/.test(id));
+  for (const id of ids) await execFileAsync("taskkill.exe", ["/F", "/PID", id]).catch(() => {});
 }

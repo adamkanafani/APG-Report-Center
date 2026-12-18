@@ -11,6 +11,7 @@ import { COVER_FIELD_ORDER } from "../ingest/jobMetadata";
 import { applySectionOrder, sectionOrderFor, type JobState, type SectionState } from "../state/jobState";
 import { effectiveMultiSelection, isExcluded } from "../state/selection";
 import { excelExhibitToPdf } from "./excelExhibit";
+import { otherJobNote, otherJobOnForm } from "./otherJobForm";
 import { groupPhotos, photoGroupOf, photoPages, photoPick, photoSlots } from "./photoGroups";
 import { applyTableEdits, type ParsedTable } from "../ingest/parsers/types";
 
@@ -647,21 +648,28 @@ export async function sectionExhibits(section: SectionScanResult, scan: JobScanR
       }
     }
   } else if (section.generation === "attach-multi") {
+    // Picked by the tech rep by hand: theirs to keep, whatever job it names.
+    const handPicked = !!state.sections[id]?.selectedAttachmentPaths;
     for (const file of effectiveMultiSelection(section, state.sections[id])) {
-      if (file.ext === ".pdf") {
-        segments.push({ kind: "pdf", path: file.absolutePath });
+      // Spreadsheet-only exhibit -- printed through Excel (see excelExhibitToPdf).
+      const pdf = file.ext === ".pdf" ? file.absolutePath : await excelExhibitToPdf(file.absolutePath, scan.metadata.jobNumber);
+      if (!pdf) {
+        skipped.push(file.relativePath);
         continue;
       }
-      // Spreadsheet-only exhibit -- printed through Excel (see excelExhibitToPdf).
-      const printed = await excelExhibitToPdf(file.absolutePath, scan.metadata.jobNumber);
-      if (printed) segments.push({ kind: "pdf", path: printed });
-      else skipped.push(file.relativePath);
+      // A form filled in for another job, left in this job's folder (21839's NDT sheet, "Job#
+      // 20404"): left out and named, so the right one gets found.
+      const other = handPicked ? null : await otherJobOnForm(pdf, scan.metadata.jobNumber);
+      if (other) skipped.push(`${file.relativePath} ${otherJobNote(other)}`);
+      else segments.push({ kind: "pdf", path: pdf });
     }
   } else if (section.generation === "attach-as-is") {
     // Tech rep's own pick overrides the auto-match (see SectionState.selectedAttachmentPath).
     const selectedPath = state.sections[id]?.selectedAttachmentPath;
     const file = (selectedPath && section.matchedFiles.find((f) => f.relativePath === selectedPath)) || section.matchedFiles[0];
-    if (file && file.ext === ".pdf") segments.push({ kind: "pdf", path: file.absolutePath });
+    const other = file && file.ext === ".pdf" && !selectedPath ? await otherJobOnForm(file.absolutePath, scan.metadata.jobNumber) : null;
+    if (other) skipped.push(`${file!.relativePath} ${otherJobNote(other)}`);
+    else if (file && file.ext === ".pdf") segments.push({ kind: "pdf", path: file.absolutePath });
     // Matched something that isn't an embeddable PDF (a photo of a scan, say) -- surfaced as
     // skipped rather than silently dropped.
     else if (file) skipped.push(file.relativePath);

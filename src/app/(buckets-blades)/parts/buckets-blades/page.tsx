@@ -1542,6 +1542,17 @@ export default function Home() {
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      // What was left out: forms filled in for another job, and files that couldn't be printed.
+      let all: string[] = [];
+      try {
+        all = JSON.parse(decodeURIComponent(res.headers.get("X-Skipped-Attachments") ?? "%5B%5D"));
+      } catch {}
+      const otherJob = all.filter((f) => / \(filled in for job \d+\)$/.test(f));
+      const failed = all.filter((f) => !otherJob.includes(f));
+      const notes: string[] = [];
+      if (otherJob.length > 0) notes.push(`These forms were left out because they're filled in for a different job:\n${otherJob.join("\n")}\n\nPut this job's copy in the folder, or tick the form by hand to print it anyway.`);
+      if (failed.length > 0) notes.push(`These files couldn't be included:\n${failed.join("\n")}\n\nPrint them to PDF in the same folder and try again.`);
+      if (notes.length > 0) setTimeout(() => alert(`The PDF was built, but:\n\n${notes.join("\n\n")}`), 500);
     } catch (e) {
       alert(e instanceof Error ? e.message : "PDF generation failed");
     } finally {

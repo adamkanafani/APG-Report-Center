@@ -1,4 +1,5 @@
 import { promises as fs } from "fs";
+import { otherJobNote, otherJobOnFormBytes } from "../pdf/otherJobForm";
 import path from "path";
 import { PDFDocument, degrees, type PDFPage } from "pdf-lib";
 import type { JobScanResult, SectionScanResult } from "../ingest/scanJobFolder";
@@ -170,24 +171,6 @@ export function theirFormHeadings(ours: string[], theirs: string[]): Map<string,
   return out;
 }
 
-/** A form printed for another job -- a copy left in this job's folder from the last one (20278's
- * Flange Face sheet still reads "Job #19500 ... Lee County") -- names a job number, none of them
- * this job's. */
-async function formForAnotherJob(bytes: Uint8Array, jobNumber: string): Promise<boolean> {
-  if (!jobNumber) return false;
-  try {
-    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-    const doc = await pdfjs.getDocument({ data: bytes.slice(), useSystemFonts: true, isEvalSupported: false }).promise;
-    const text = (await (await doc.getPage(1)).getTextContent()).items.map((i) => ("str" in i ? i.str : "")).join(" ");
-    await doc.destroy();
-    if (new RegExp(`\\b${jobNumber}\\b`).test(text)) return false;
-    const named = [...text.matchAll(/\bJob\s*(?:#|No\.?|Number)\s*:?\s*(\d{4,6})\b/gi)].map((m) => m[1]);
-    return named.length > 0 && named.every((n) => n !== jobNumber);
-  } catch {
-    return false;
-  }
-}
-
 async function sectionForms(section: SectionScanResult, scan: JobScanResult, state: JobState, skipped: string[], theirs: string[] = []): Promise<FormPage[]> {
   const stage = section.id === "finalData" ? "final" : "incoming";
   const out: Array<FormPage & { rank: number }> = [];
@@ -228,7 +211,11 @@ async function sectionForms(section: SectionScanResult, scan: JobScanResult, sta
       }
       // Picked by the tech rep by hand: theirs to keep, whatever it says.
       const handPicked = !!state.sections[section.id]?.selectedAttachmentPaths;
-      if (!section.custom && !handPicked && (await formForAnotherJob(bytes, scan.metadata.jobNumber))) continue;
+      const other = section.custom || handPicked ? null : await otherJobOnFormBytes(bytes, scan.metadata.jobNumber);
+      if (other) {
+        skipped.push(`${file.relativePath} ${otherJobNote(other)}`);
+        continue;
+      }
       // Pages with nothing filled in are left out, as their techs do; the heading goes on the
       // first page that's kept.
       const empty = await emptyFormPages(bytes);

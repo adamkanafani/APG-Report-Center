@@ -1805,8 +1805,12 @@ export default function Home() {
   /** Exhibits that couldn't be embedded (an Excel-only sheet with no Excel install to print it, a
    * met report saved as a photo, ...) -- the PDF still downloads, but say what's missing. */
   const reportOmissions = (res: Response) => {
-    const skipped = headerList(res, "X-Skipped-Attachments");
+    const all = headerList(res, "X-Skipped-Attachments");
+    // Forms filled in for another job ("... (filled in for job 20404)"): left out, not failed.
+    const otherJob = all.filter((f) => / \(filled in for job \d+\)$/.test(f));
+    const skipped = all.filter((f) => !otherJob.includes(f));
     const notes: string[] = [];
+    if (otherJob.length > 0) notes.push(`These forms were left out because they're filled in for a different job:\n${otherJob.join("\n")}\n\nPut this job's copy in the folder, or tick the form by hand to print it anyway.`);
     if (skipped.length > 0) notes.push(`These files couldn't be included:\n${skipped.join("\n")}\n\nPrint them to PDF in the same folder and try again.`);
     if (notes.length > 0) alert(`The PDF was built, but:\n\n${notes.join("\n\n")}`);
   };

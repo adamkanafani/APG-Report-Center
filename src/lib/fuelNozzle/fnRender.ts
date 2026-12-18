@@ -12,7 +12,7 @@ import { renderPdf } from "../pdf/htmlToPdf";
 import { savedCustomerLogo } from "../pdf/customerLogos";
 import { toLongPath } from "../util/longPath";
 import { findFnOwnReport, findFnPrior, readFnDraft } from "./fnPrior";
-import { FN_REPORT_FIELD, FN_TITLE_FIELD } from "./fnDraft";
+import { FN_TITLE_FIELD, fnReportField, isFnReportField } from "./fnDraft";
 
 // A fuel nozzle report printed the way Nexgen's Word reports are (Pelican Power 20277, Brian
 // Nacol's Inspection Report and Juan Mares' Repair Report): Letter pages, the Nexgen letterhead and
@@ -78,7 +78,7 @@ interface FormPage {
 export function fnFormHeading(baseName: string, stage: "incoming" | "final"): string {
   let name = baseName
     .replace(/\.[a-z0-9]+$/i, "")
-    .replace(/^NAFS-[A-Z0-9 ]*?(?:-[A-Z0-9]+)*?-\d{3,4}\s*/i, "")
+    .replace(/^(?:\d{4,6}[\s_-]+)?NAFS-[A-Z0-9 ]*?(?:-[A-Z0-9]+)*?-\d{3,4}\s*/i, "")
     .replace(/[_]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -101,21 +101,94 @@ export function fnFormHeading(baseName: string, stage: "incoming" | "final"): st
 /** The sheets of a form workbook that print, with their headings. A flow test workbook holds the
  * incoming and final reports side by side ("Incoming Report", "Final Report", plus the "Gas Tip"
  * individual tip flows the Inspection Report also shows); any other form prints its first sheet. */
-async function formSheets(file: string, baseName: string, stage: "incoming" | "final"): Promise<Array<{ sheet?: string; heading: string }>> {
+async function formSheets(file: string, baseName: string, stage: "incoming" | "final", theirs: string[] = []): Promise<Array<{ sheet?: string; heading: string }>> {
   const sheets = await visibleSheets(file);
   const reportSheets = sheets.filter((s) => /report/i.test(s));
   if (reportSheets.length > 0 && /flow/i.test(baseName)) {
     const out: Array<{ sheet?: string; heading: string }> = [];
-    const pick = reportSheets.find((s) => (stage === "final" ? /final/i : /incoming/i).test(s));
-    if (pick) out.push({ sheet: pick, heading: stage === "final" ? "Final Flow Test" : "Incoming Flow Test" });
+    // "Incoming Report", or "Received Gas Test Report" + "Received Oil Test Report" (a dual fuel
+    // support housing's, Mid Georgia 20585): each of the stage's report sheets.
+    const picks = reportSheets.filter((s) => (stage === "final" ? /final/i : /incoming|receiv/i).test(s));
+    const stageWord = stage === "final" ? "Final" : "Incoming";
+    for (const pick of picks) {
+      const medium = picks.length > 1 ? pick.match(/\b(gas|oil|liquid|water|air)\b/i)?.[1] : undefined;
+      out.push({ sheet: pick, heading: medium ? `${stageWord} ${medium[0].toUpperCase()}${medium.slice(1).toLowerCase()} Flow Test` : `${stageWord} Flow Test` });
+    }
     const tips = sheets.find((s) => /^gas\s*tip/i.test(s.trim()));
     if (stage === "incoming" && tips) out.push({ sheet: tips, heading: "Gas Tip Individual Flow Test Ae (in^2)" });
+    // A dual fuel workbook's other result sheets ("Oil", "Water") when the last report printed
+    // them ("Oil Cartridge Mass Flow Rate", "Water Cartridge Mass Flow Rate" -- TVA 20354).
+    if (stage === "incoming") {
+      for (const sheet of sheets) {
+        const name = sheet.trim();
+        if (/report|data|^gas\s*tip|^sheet\d*$|^pm\d/i.test(name) || name.length < 3) continue;
+        const theirHeading = theirs.find((h) => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(h.trim()));
+        if (theirHeading) out.push({ sheet, heading: theirHeading });
+      }
+    }
     return out;
+  }
+  // A pressure test kept a sheet per group of hoses ("PM1", "PM2", "PM3"; "Group 3", "Group 4" --
+  // 18811, 19154): every group, as their reports print them. Not the "Sheet3"-style empties.
+  if (/pressure\s*test|leak\s*test/i.test(baseName)) {
+    const groups = sheets.filter((s) => !/^sheet\s*\d*$/i.test(s.trim()));
+    if (groups.length > 1) {
+      const heading = fnFormHeading(baseName, stage);
+      return groups.map((sheet) => ({ sheet, heading: new RegExp(`^${heading}$`, "i").test(sheet.trim()) ? heading : `${heading} ${sheet.trim()}` }));
+    }
   }
   return [{ heading: fnFormHeading(baseName, stage) }];
 }
 
-async function sectionForms(section: SectionScanResult, scan: JobScanResult, state: JobState, skipped: string[]): Promise<FormPage[]> {
+/** Their headings for our forms: the last report's own wording for each one ("Identification",
+ * "Incoming Flow Test Results", "Incoming Dimensions"), matched to ours by the words they share --
+ * each of theirs used once, ours kept where none of theirs fits. */
+export function theirFormHeadings(ours: string[], theirs: string[]): Map<string, string> {
+  const GENERIC = new Set(["incoming", "final", "test", "tests", "results", "result", "inspection", "report", "the", "and", "of", "sheet", "new", "receiving", "form", "as", "received", "&"]);
+  const words = (h: string) =>
+    h.toLowerCase().replace(/\bid\b/g, "identification").replace(/\bnd[te]\b/g, "ndt").replace(/\bdims?\b/g, "dimensions").replace(/[^a-z0-9& ]+/g, " ").split(/\s+/).filter(Boolean);
+  const pairs: Array<{ o: string; t: string; score: number }> = [];
+  for (const o of new Set(ours)) {
+    const ow = words(o);
+    for (const t of new Set(theirs)) {
+      const tw = words(t);
+      const core = ow.filter((w) => !GENERIC.has(w) && tw.includes(w)).length;
+      if (core === 0) continue;
+      // Ties go to the one that agrees on incoming / final and has the fewest extra words.
+      const stage = ["incoming", "final"].filter((w) => ow.includes(w) === tw.includes(w)).length;
+      const extra = tw.filter((w) => !GENERIC.has(w) && !ow.includes(w)).length + ow.filter((w) => !GENERIC.has(w) && !tw.includes(w)).length;
+      pairs.push({ o, t, score: core * 10 + stage * 2 - extra });
+    }
+  }
+  const out = new Map<string, string>();
+  const used = new Set<string>();
+  for (const p of pairs.sort((a, b) => b.score - a.score)) {
+    if (out.has(p.o) || used.has(p.t)) continue;
+    out.set(p.o, p.t);
+    used.add(p.t);
+  }
+  return out;
+}
+
+/** A form printed for another job -- a copy left in this job's folder from the last one (20278's
+ * Flange Face sheet still reads "Job #19500 ... Lee County") -- names a job number, none of them
+ * this job's. */
+async function formForAnotherJob(bytes: Uint8Array, jobNumber: string): Promise<boolean> {
+  if (!jobNumber) return false;
+  try {
+    const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const doc = await pdfjs.getDocument({ data: bytes.slice(), useSystemFonts: true, isEvalSupported: false }).promise;
+    const text = (await (await doc.getPage(1)).getTextContent()).items.map((i) => ("str" in i ? i.str : "")).join(" ");
+    await doc.destroy();
+    if (new RegExp(`\\b${jobNumber}\\b`).test(text)) return false;
+    const named = [...text.matchAll(/\bJob\s*(?:#|No\.?|Number)\s*:?\s*(\d{4,6})\b/gi)].map((m) => m[1]);
+    return named.length > 0 && named.every((n) => n !== jobNumber);
+  } catch {
+    return false;
+  }
+}
+
+async function sectionForms(section: SectionScanResult, scan: JobScanResult, state: JobState, skipped: string[], theirs: string[] = []): Promise<FormPage[]> {
   const stage = section.id === "finalData" ? "final" : "incoming";
   const out: Array<FormPage & { rank: number }> = [];
   // Their order: identification first, the incoming flow test next, the other forms by number,
@@ -128,7 +201,7 @@ async function sectionForms(section: SectionScanResult, scan: JobScanResult, sta
     if (/individual flow/i.test(heading)) return 8;
     if (/^final flow/i.test(heading)) return 9;
     if (/\bND[TE]\b/i.test(baseName)) return 6 + i / 1000;
-    const form = baseName.match(/^NAFS-.*?-(\d{3,4})\b/i)?.[1];
+    const form = baseName.match(/^(?:\d{4,6}[\s_-]+)?NAFS-.*?-(\d{3,4})\b/i)?.[1];
     return form ? 2 + Number(form) / 10000 : 7 + i / 1000;
   };
   const files = effectiveMultiSelection(section, state.sections[section.id]);
@@ -137,7 +210,7 @@ async function sectionForms(section: SectionScanResult, scan: JobScanResult, sta
       file.ext === ".pdf"
         ? [{ pdf: file.absolutePath as string | null, heading: section.custom ? section.title : fnFormHeading(file.baseName, stage) }]
         : await Promise.all(
-            (await formSheets(file.absolutePath, file.baseName, stage)).map(async (s) => ({
+            (await formSheets(file.absolutePath, file.baseName, stage, theirs)).map(async (s) => ({
               heading: s.heading,
               pdf: await excelExhibitToPdf(file.absolutePath, scan.metadata.jobNumber, s.sheet, true),
             }))
@@ -153,6 +226,9 @@ async function sectionForms(section: SectionScanResult, scan: JobScanResult, sta
         skipped.push(file.relativePath);
         continue;
       }
+      // Picked by the tech rep by hand: theirs to keep, whatever it says.
+      const handPicked = !!state.sections[section.id]?.selectedAttachmentPaths;
+      if (!section.custom && !handPicked && (await formForAnotherJob(bytes, scan.metadata.jobNumber))) continue;
       // Pages with nothing filled in are left out, as their techs do; the heading goes on the
       // first page that's kept.
       const empty = await emptyFormPages(bytes);
@@ -164,7 +240,43 @@ async function sectionForms(section: SectionScanResult, scan: JobScanResult, sta
       }
     }
   }
-  return section.custom ? out : out.sort((a, b) => a.rank - b.rank);
+  if (section.custom) return out;
+  const renamed = theirFormHeadings(out.filter((f) => f.heading).map((f) => f.heading), theirs);
+  const sorted = out.sort((a, b) => a.rank - b.rank);
+  const result = sorted.map((f) => (f.heading ? { ...f, heading: renamed.get(f.heading) ?? f.heading } : f));
+  // One sheet printed over several pages, a page per group, that their report heads page by page
+  // ("Pressure Test PM1" .. "PM4": Evergy Emporia 17343's leak test, a page per manifold): the
+  // headings that follow in their report, one per page -- only when the pages and headings agree
+  // in number.
+  for (let i = 0; i < result.length; i++) {
+    const own = sorted[i].heading;
+    const theirsAt = theirs.indexOf(result[i].heading);
+    if (!own || theirsAt < 0 || result[i].heading === own) continue;
+    let pages = 0;
+    while (i + 1 + pages < result.length && !result[i + 1 + pages].heading) pages++;
+    if (!pages) continue;
+    // The run of their headings this one sits in, all starting with our heading (in their order,
+    // which isn't always PM1 first: 15955's goes Atomizing Air, PM2, PM1, PM3).
+    const starts = (t: string) => t.toLowerCase().startsWith(own.toLowerCase());
+    let from = theirsAt;
+    while (from > 0 && starts(theirs[from - 1])) from--;
+    let to = theirsAt + 1;
+    while (to < theirs.length && starts(theirs[to])) to++;
+    let series = theirs.slice(from, to);
+    // Numbered groups, and this job has more of them than the last one ("PM1".."PM3" there, four
+    // manifolds here): carry the numbering on.
+    const numbered = series.map((h) => h.match(/^(.*?)(\d+)$/));
+    if (series.length < pages + 1 && numbered.every((m, k) => m && m[1] === numbered[0]![1] && Number(m[2]) === k + 1)) {
+      series = Array.from({ length: pages + 1 }, (_, k) => `${numbered[0]![1]}${k + 1}`);
+    }
+    if (series.length !== pages + 1) continue;
+    // Numbered ones in number order, where the last report had them out of turn (PM2 before PM1).
+    const slots = series.map((h, k) => (/\d+$/.test(h) ? k : -1)).filter((k) => k >= 0);
+    const inOrder = slots.map((k) => series[k]).sort((a, b) => Number(a.match(/\d+$/)![0]) - Number(b.match(/\d+$/)![0]));
+    slots.forEach((k, n) => (series[k] = inOrder[n]));
+    series.forEach((h, k) => (result[i + k] = { ...result[i + k], heading: h }));
+  }
+  return result;
 }
 
 type Box = { left: number; bottom: number; right: number; top: number };
@@ -382,11 +494,25 @@ export async function generateFnReportPdf(scan: JobScanResult, state: JobState):
   // folder name already starts with it ("21683 F7EA Flex hoses").
   const model = scan.metadata.turbineModel;
   const title = custom(FN_TITLE_FIELD) || (model && !scan.metadata.part.toUpperCase().includes(model.toUpperCase()) ? `${model} ${scan.metadata.part}` : scan.metadata.part);
-  const reportName = custom(FN_REPORT_FIELD) || scan.reportType;
+  // Yesterday's single title field ("fnReportName") counts for whichever report it names.
+  const legacy = custom("fnReportName");
+  const ownTitle = custom(fnReportField(scan.reportType)) || (legacy && /repair/i.test(legacy) === (scan.reportType === "Repair Report") ? legacy : "");
+  const reportName = ownTitle || scan.reportType;
   const site = field("customer");
   const renamed = state.sectionTitles?.[scan.reportType] ?? {};
   const titleOf = (s: SectionScanResult) => renamed[s.id] || state.sections[s.id]?.fnHeading || s.title;
   const skipped: string[] = [];
+  // The last report of the same kind, for their form headings.
+  let theirHeadings: Promise<string[]> | undefined;
+  const theirs = () =>
+    (theirHeadings ??= Promise.all(
+      (scan.reportType === "Repair Report" ? (["repair", "ia"] as const) : (["ia"] as const)).map((k) =>
+        findFnPrior(scan.jobRoot, scan.metadata.part, scan.metadata.customer, k)
+          .then((p) => (p ? readFnDraft(p.file) : null))
+          .then((d) => d?.formHeadings ?? [])
+          .catch(() => [] as string[])
+      )
+    ).then((lists) => [...new Set(lists.flat())]));
 
   // Cover.
   const logo = await fnCustomerLogo(scan);
@@ -416,7 +542,7 @@ export async function generateFnReportPdf(scan: JobScanResult, state: JobState):
     ["Component Description", field("component") || scan.metadata.part],
     ["Drawing #", field("partNumbers")],
     ["Report Date", longDate(cover?.fields?.date)],
-    ...(cover?.customFields ?? []).filter((f) => f.id !== FN_TITLE_FIELD && f.id !== FN_REPORT_FIELD && f.value.trim()).map((f) => [f.label, f.value] as [string, string]),
+    ...(cover?.customFields ?? []).filter((f) => f.id !== FN_TITLE_FIELD && !isFnReportField(f.id) && f.value.trim()).map((f) => [f.label, f.value] as [string, string]),
   ];
   const infoTable = `<table class="fn-info">${infoRows
     .filter(([, v], i) => i === 0 || v.trim())
@@ -433,7 +559,7 @@ export async function generateFnReportPdf(scan: JobScanResult, state: JobState):
     if (section.generation === "llm-narrative") {
       const text = sectionText(scan, state, id);
       if (/^fnAbstract/.test(id)) {
-        html(`<div class="page"><h1 class="fn-heading">${esc(renamed[section.id] || (custom(FN_REPORT_FIELD) ? reportName : section.title))}</h1>${infoTable}<div class="fn-text fn-abstract">${renderNarrative(text)}</div></div>`);
+        html(`<div class="page"><h1 class="fn-heading">${esc(renamed[section.id] || (ownTitle ? reportName : section.title))}</h1>${infoTable}<div class="fn-text fn-abstract">${renderNarrative(text)}</div></div>`);
       } else if (text?.trim()) {
         const body = `<h1 class="fn-heading">${esc(titleOf(section))}</h1><div class="fn-text">${renderNarrative(text)}</div>`;
         // Carrying on down the page after the write-up before it, the way that report laid it out.
@@ -449,7 +575,7 @@ export async function generateFnReportPdf(scan: JobScanResult, state: JobState):
       continue;
     }
     if (section.generation === "attach-multi") {
-      const forms = await sectionForms(section, scan, state, skipped);
+      const forms = await sectionForms(section, scan, state, skipped, await theirs());
       if (forms.length) chunks.push({ kind: "forms", forms });
       continue;
     }

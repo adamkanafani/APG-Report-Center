@@ -232,6 +232,9 @@ async function readNow(file: string): Promise<FnDraft> {
   // A page break since the last write-up heading: a page-break run, "page break before", or a
   // section break.
   let broke = false;
+  // Blank lines in a row just before a heading: three or more is them pushing it onto the next
+  // page by hand (20277's "Recommended Scope of Work" has six).
+  let blanks = 0;
   const breaks = (b: string) => /w:type="page"|<w:pageBreakBefore(?: w:val="(?:1|true|on)")?\/>|<w:sectPr/.test(b);
   type Part = "cover" | "abstract" | "scope" | "findings" | "recommendations" | "forms" | "photos" | "other";
   let part: Part = "cover";
@@ -242,6 +245,7 @@ async function readNow(file: string): Promise<FnDraft> {
 
   for (const block of blocks) {
     if (block.startsWith("<w:tbl>")) {
+      blanks = 0;
       if (breaks(block)) broke = true;
       // The first table is the job details: two columns, label | value.
       if (!seenTable) {
@@ -258,6 +262,9 @@ async function readNow(file: string): Promise<FnDraft> {
     const pPr = block.match(/<w:pPr>[\s\S]*?<\/w:pPr>/)?.[0] ?? "";
     if (!firstPicture && part === "cover") firstPicture = block.match(/r:embed="([^"]+)"/)?.[1];
     if (!text) {
+      // An empty paragraph is where Word usually keeps the page break before the next heading.
+      if (breaks(block)) broke = true;
+      blanks++;
       if (part in lines && lines[part].length && lines[part][lines[part].length - 1] !== "") lines[part].push("");
       continue;
     }
@@ -283,11 +290,15 @@ async function readNow(file: string): Promise<FnDraft> {
       if ((part === "scope" || part === "findings" || part === "recommendations") && !draft.headings[part]) {
         draft.headings[part] = text;
         // The scope follows the letter's page; the other two follow the write-up before them.
-        if (part !== "scope") draft.samePage[part] = !broke && !breaks(block);
+        // Their own page: a page break since the write-up before, or -- when they pushed it over
+        // with blank lines (Lee County 19500) -- Word's note that its page started at this heading.
+        if (part !== "scope") draft.samePage[part] = !broke && blanks < 3 && !breaks(block) && !/<w:lastRenderedPageBreak\/>/.test(block);
       }
       broke = false;
+      blanks = 0;
       continue;
     }
+    blanks = 0;
     if (breaks(block)) broke = true;
     if (!(part in lines)) continue;
 

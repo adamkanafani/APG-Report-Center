@@ -794,30 +794,7 @@ function NarrativeEditor({
   // Keyed by section.id in SectionPanel below, so this remounts (and re-derives its initial
   // state from `section`) whenever the reviewer switches sections — no sync effect needed.
   const [draft, setDraft] = useState((fsText && section.state.compactContent) || section.state.content || "");
-  const [instruction, setInstruction] = useState("");
   const [busy, setBusy] = useState(false);
-
-  const runDraft = async (withInstruction?: string) => {
-    setBusy(true);
-    try {
-      const res = await fetch("/api/vn/draft", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        // reportType too, so the server re-scans against this report's own section list rather than
-        // defaulting to the I&A Report's (resolveReportTemplate's fallback).
-        body: JSON.stringify({ jobRoot, sectionId: section.id, instruction: withInstruction, reportType }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
-      setDraft(data.content ?? "");
-      onUpdated(data.content ?? "");
-      setInstruction("");
-    } catch (e) {
-      alert(e instanceof Error ? e.message : "Draft failed");
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const saveManualEdit = async () => {
     setBusy(true);
@@ -904,25 +881,13 @@ function NarrativeEditor({
       </div>
       {section.state.draftError && !draft && (
         <p className="confidence-note" style={{ color: "#a4141a" }}>
-          ⚠ Automatic draft generation didn&apos;t produce a draft for this section: {section.state.draftError} Write it manually below, or use &quot;Revise with
-          instruction&quot; to ask Claude for a fresh attempt.
+          ⚠ Automatic draft generation didn&apos;t produce a draft for this section: {section.state.draftError} Write it below.
         </p>
       )}
       <RichTextEditor initialValue={draft} onChange={setDraft} placeholder="No draft yet — flagged for manual review." />
       <div className="toolbar">
         <button className="secondary" disabled={busy} onClick={saveManualEdit}>
           Save Edit
-        </button>
-      </div>
-      <div className="toolbar">
-        <input
-          type="text"
-          placeholder="Instruction for Claude, e.g. 'make this more concise'"
-          value={instruction}
-          onChange={(e) => setInstruction(e.target.value)}
-        />
-        <button disabled={busy || !instruction} onClick={() => runDraft(instruction)}>
-          Revise with instruction
         </button>
       </div>
     </div>

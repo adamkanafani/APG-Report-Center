@@ -23,6 +23,9 @@ export async function POST(request: NextRequest) {
     source?: "auto" | "router";
   };
   if (!jobRoot || !sectionId) return NextResponse.json({ error: "jobRoot and sectionId are required" }, { status: 400 });
+  // Rewriting a section with Claude is off: the builders work without an API key (the key on a
+  // computer belongs to the ATS Report Reviewer), and their write-ups start from the last report.
+  if (instruction) return NextResponse.json({ error: "Revising with Claude isn't available. Edit the text directly." }, { status: 400 });
 
   try {
     const scanResult = await scanJobFolder(jobRoot, await templateForJob(jobRoot, reportType));

@@ -42,6 +42,41 @@ $excel.DisplayAlerts = $false
 $excel.AskToUpdateLinks = $false
 $wb = $null
 $sheet = $null
+# Excel started from the app's icon (by Explorer) can stop on a hidden "Printer Setup" box at the
+# print, and no key press or click sent to it is taken (21839, 21611, December 2026). A watcher
+# closes that box as soon as it appears; the print then fails at once and the sheet is saved as a
+# web page instead (below), which the app prints through Chrome -- no printer involved.
+$box = [hashtable]::Synchronized(@{ seen = $false })
+$ours = @(Get-Process EXCEL -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id } | ForEach-Object { $_.Id })
+$watch = [PowerShell]::Create()
+[void]$watch.AddScript({
+  param($ids, $box)
+  Add-Type @"
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class PrinterSetupBox {
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr l);
+  [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
+  [DllImport("user32.dll")] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  public static bool Close(int[] pids) {
+    bool found = false;
+    EnumWindows((h, l) => {
+      int pid; GetWindowThreadProcessId(h, out pid);
+      if (Array.IndexOf(pids, pid) < 0) return true;
+      var c = new StringBuilder(64); GetClassName(h, c, 64);
+      var t = new StringBuilder(128); GetWindowText(h, t, 128);
+      if (c.ToString() == "bosa_sdm_XL9" && t.ToString() == "Printer Setup") { PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); found = true; }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+}
+"@
+  while ($true) { if ([PrinterSetupBox]::Close([int[]]$ids)) { $box.seen = $true }; Start-Sleep -Milliseconds 250 }
+}).AddArgument([int[]]$ours).AddArgument($box)
+$watching = $watch.BeginInvoke()
 try {
   # Print through "Microsoft Print to PDF" rather than the computer's default printer: page setup
   # and export go through the printer's driver, and a slow or offline default (OneNote's "Protected"
@@ -67,6 +102,9 @@ try {
   # FitToPagesTall to 1: that squeezes every row onto one page no matter how many there are, which
   # is fine for a short form but crushes a long table (90+ rows) down to unreadably tiny text.
   # Leaving height unconstrained lets a tall sheet flow across as many pages as it actually needs.
+  # Setting up the page can stop on the "Printer Setup" box too: then straight to the web page.
+  $noPrinter = $false
+  try {
   if ($OwnSetup -eq "1") {
     # A form placed under its own heading (the fuel nozzle reports): the sheet's own scaling and
     # page breaks, as its author set them up, near edge to edge and without Excel's page header
@@ -115,8 +153,32 @@ try {
     $sheet.PageSetup.FitToPagesWide = 1
     $sheet.PageSetup.FitToPagesTall = $false
   }
-  $wb.ActiveSheet.ExportAsFixedFormat(0, $OutputPath)
+  } catch {
+    if (-not $box.seen) { throw }
+    $noPrinter = $true
+  }
+  if (-not $noPrinter) {
+    try {
+      $wb.ActiveSheet.ExportAsFixedFormat(0, $OutputPath)
+    } catch {
+      if (-not $box.seen) { throw }
+      $noPrinter = $true
+    }
+  }
+  if ($noPrinter) {
+    # The print was stopped at the "Printer Setup" box: the sheet (or its print area) as a web
+    # page instead, with its orientation for the app's Chrome print. Reading the page setup can
+    # stop on the box as well -- then the whole sheet, upright.
+    $area = $null; $landscape = $false
+    try { $area = $sheet.PageSetup.PrintArea } catch { }
+    try { $landscape = $sheet.PageSetup.Orientation -eq 2 } catch { }
+    $htm = $OutputPath + ".htm"
+    if ($area) { $pub = $wb.PublishObjects.Add(4, $htm, $sheet.Name, $area, 0, "", "") } else { $pub = $wb.PublishObjects.Add(1, $htm, $sheet.Name, "", 0, "", "") }
+    $pub.Publish($true)
+    $(if ($landscape) { "landscape" } else { "portrait" }) | Set-Content -Path ($htm + ".layout")
+  }
 } finally {
+  try { $watch.Stop(); $watch.Dispose() } catch { }
   if ($wb) { $wb.Close($false) }
   $excel.Quit()
   if ($sheet) { [System.Runtime.InteropServices.Marshal]::ReleaseComObject($sheet) | Out-Null }
@@ -196,14 +258,49 @@ async function renderOnce(xlsxPath: string, sheetNamePattern: RegExp, outputPath
       ],
       { timeout: 60_000 }
     );
-    await fs.access(outputPath);
-    return outputPath;
+    if (await fs.access(outputPath).then(() => true, () => false)) return outputPath;
+    // Stopped at Excel's "Printer Setup" box: the web page it saved instead, through Chrome.
+    if (await printSavedWebPage(`${outputPath}.htm`, outputPath)) return outputPath;
+    throw new Error("Excel wrote no PDF");
   } catch (err) {
     console.error(`Excel render failed for "${xlsxPath}":`, err);
     await endHungExcel(pidPath);
     return null; // no Excel installed, it hung/errored, etc. -- caller falls back to our own table
   } finally {
     for (const f of [scriptPath, pidPath, working]) await fs.rm(f, { force: true }).catch(() => {});
+  }
+}
+
+/** A sheet Excel saved as a web page (when its print was stopped by the "Printer Setup" box),
+ * printed to PDF through Chrome: Letter, the sheet's own orientation, scaled to fit the page's
+ * width the way the Excel print fits one page wide. */
+async function printSavedWebPage(htmPath: string, outputPath: string): Promise<boolean> {
+  const html = await fs.readFile(htmPath, "latin1").catch(() => null);
+  if (!html) return false;
+  const files = `${htmPath.replace(/\.htm$/i, "")}_files`;
+  try {
+    const landscape = (await fs.readFile(`${htmPath}.layout`, "utf8").catch(() => "")).trim() === "landscape";
+    const widthPx = (landscape ? 11 : 8.5) * 96 - 2 * 0.3 * 96;
+    // Its pictures (the logo) inline, as Chrome won't load files beside a page given as text.
+    let page = html;
+    for (const m of [...new Set(html.match(/\b(?:src|href)="([^"]+_files\/[^"]+\.(?:png|jpe?g|gif))"/gi) ?? [])]) {
+      const rel = m.replace(/^\w+="|"$/g, "");
+      const data = await fs.readFile(path.join(path.dirname(htmPath), decodeURIComponent(rel))).catch(() => null);
+      const type = /\.png$/i.test(rel) ? "image/png" : /\.gif$/i.test(rel) ? "image/gif" : "image/jpeg";
+      if (data) page = page.split(`"${rel}"`).join(`"data:${type};base64,${data.toString("base64")}"`);
+    }
+    const fit = `<script>addEventListener("load",()=>{const w=document.body.scrollWidth;if(w>${Math.round(widthPx)})document.body.style.zoom=String(${Math.round(widthPx)}/w);});</script>`;
+    page = page.replace(/<head[^>]*>/i, (m) => `${m}<style>body{margin:0}</style>`).replace(/<\/body>/i, `${fit}</body>`);
+    const { renderPdf } = await import("../../pdf/htmlToPdf");
+    const pdf = await renderPdf(page, { format: "Letter", landscape, margin: { top: "0.3in", bottom: "0.3in", left: "0.3in", right: "0.3in" }, printBackground: true });
+    await fs.writeFile(toLongPath(outputPath), pdf);
+    return true;
+  } catch (err) {
+    console.error(`Printing the saved web page "${htmPath}" failed:`, err);
+    return false;
+  } finally {
+    for (const f of [htmPath, `${htmPath}.layout`]) await fs.rm(f, { force: true }).catch(() => {});
+    await fs.rm(files, { recursive: true, force: true }).catch(() => {});
   }
 }
 

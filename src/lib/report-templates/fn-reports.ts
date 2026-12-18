@@ -14,9 +14,9 @@ import type { ReportTemplate, SectionConfig, SourceMatchRule } from "./types";
 
 const OPS = /^1-Operations$/i;
 
-/** Their forms: the NAFS-* sheets, the flow test and NDT workbooks, the ID sheets. Not the router,
+/** Their forms: the NAFS-* sheets (also under the job number: "20354 NAFS-7EA-PFN-0101 Gas Tip.xlsx"), the flow test and NDT workbooks, the ID sheets. Not the router,
  * the contract review, the green card, trackers or pricing. */
-const FORM = /^NAFS-|flow\s*test|assembly\s*flow|\bNDT\b|\bID\b|identification|run-?out|leak\s*test|pressure\s*test|dimension/i;
+const FORM = /^(?:\d{4,6}[\s_-]+)?NAFS-|flow\s*test|assembly\s*flow|\bNDT\b|\bID\b|identification|run-?out|leak\s*test|pressure\s*test|dimension/i;
 const NOT_A_FORM = /router|tracker|green\s*card|CRF|contract\s*review|pricing|check\s*list|serial\s*numbers|quote|^po\b|^~|copy of/i;
 
 const INCOMING_FORMS: SourceMatchRule[] = [

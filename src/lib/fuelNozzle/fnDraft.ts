@@ -15,6 +15,10 @@ export const FN_TITLE_FIELD = "fnTitle";
 /** The report's own name, on the cover and over the job details ("Inspection Report", or a tested
  * part's "Pressure Test Report") -- off the last report of the same part, editable on the cover. */
 export const FN_REPORT_FIELD = "fnReportName";
+/** The report title's cover field for one report: the Inspection Report's and the Repair Report's
+ * are kept apart, as the cover is shared by both ("fnReportName" was both before -- left unread). */
+export const fnReportField = (reportType: string) => `${FN_REPORT_FIELD}:${reportType === "Repair Report" ? "repair" : "ia"}`;
+export const isFnReportField = (id: string) => id === FN_REPORT_FIELD || id.startsWith(`${FN_REPORT_FIELD}:`);
 
 /** The most photos the automatic pick puts in (six pages); the tech rep can add more. */
 const FN_MAX_PHOTOS = 36;
@@ -60,6 +64,15 @@ function withThisCount(text: string, draft: FnDraft, count: number): string {
   return text
     .replace(new RegExp(`\\b${words}\\(${old}\\)`, "gi"), (m) => `${/^[A-Z]/.test(m) ? word[0].toUpperCase() + word.slice(1) : word} (${count})`)
     .replace(new RegExp(`\\(${old}\\)`, "g"), `(${count})`);
+}
+
+/** The last job's cover title for this job: this job's piece count ("GE7FA Pig Tail Piping (42)",
+ * "... – 40 pcs"), and not the last job's unit ("Unit 7"), which isn't this one's. */
+export function coverTitle(line: string, count: number, ownJob: boolean): string {
+  let out = line;
+  if (count > 0 && count < 1000) out = out.replace(/\((\d{1,3})\)/, `(${count})`).replace(/\b\d{1,3}(\s*(?:pcs|pieces|ea)\b)/i, `${count}$1`);
+  if (!ownJob) out = out.replace(/[\s,–-]*\b(?:unit|GT|CT)\s*#?\s*\d+[A-Z]?\s*$/i, "");
+  return out.trim();
 }
 
 const label = (prior: FnPriorReport, kind: string) => `Job ${prior.jobNumber}'s ${kind} (${prior.customer})`;
@@ -137,13 +150,14 @@ export async function autoDraftFnJob(scan: JobScanResult, template: ReportTempla
     const best = (own ?? ia ?? rr)?.d;
     const sameCustomer = best && (own ?? ia ?? rr)!.p.customer.split(/[\s-]+/)[0]?.toLowerCase() === customer.split(/[\s-]+/)[0]?.toLowerCase();
     if (best && !customFields.some((f) => f.id === FN_TITLE_FIELD) && best.coverLines[0]) {
-      customFields.unshift({ id: FN_TITLE_FIELD, label: "Cover title", value: best.coverLines[0] });
+      customFields.unshift({ id: FN_TITLE_FIELD, label: "Cover title", value: coverTitle(best.coverLines[0], Number(scan.metadata.quantity) || 0, !!own) });
     }
     // The report's name from the last report of the same kind (a Repair Report's from a Repair
     // Report, never from this job's Inspection Report).
     const sameKind = (repair ? rr : ia)?.d;
     const reportName = sameKind?.coverLines.slice(1).reverse().find((l) => /\breport$/i.test(l));
-    if (reportName && !customFields.some((f) => f.id === FN_REPORT_FIELD)) customFields.push({ id: FN_REPORT_FIELD, label: "Report title", value: reportName });
+    const field = fnReportField(template.reportType);
+    if (reportName && !customFields.some((f) => f.id === field)) customFields.push({ id: field, label: `${repair ? "Repair" : "Inspection"} report title`, value: reportName });
     const info = (k: RegExp) => (best ? Object.entries(best.info).find(([label]) => k.test(label))?.[1]?.trim() : undefined);
     if (!fields.customer?.trim() && sameCustomer && info(/^customer$/i)) fields.customer = info(/^customer$/i)!;
     if (!fields.component?.trim() && info(/component/i)) fields.component = info(/component/i)!;

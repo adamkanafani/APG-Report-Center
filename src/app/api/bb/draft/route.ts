@@ -10,6 +10,12 @@ export async function POST(request: NextRequest) {
   const body = await request.json();
   const { jobRoot, sectionId, instruction, reportType } = body as { jobRoot: string; sectionId: string; instruction?: string; reportType?: string };
   if (!jobRoot || !sectionId) return NextResponse.json({ error: "jobRoot and sectionId are required" }, { status: 400 });
+  // Writing or rewriting a section with Claude is off: the builders work without an API key (the
+  // key on a computer belongs to the ATS Report Reviewer). Photo picking stays -- it skips Claude
+  // by itself (see photoSelect.ts).
+  if (instruction || !/photoset$/i.test(sectionId)) {
+    return NextResponse.json({ error: "Drafting with Claude isn't available. Edit the text directly." }, { status: 400 });
+  }
 
   try {
     const scanResult = await scanJobFolder(jobRoot, resolveReportTemplate(reportType));

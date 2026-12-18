@@ -613,6 +613,11 @@ export async function scanJobFolder(jobRoot: string, template: ReportTemplate): 
 
   // Preserve the template's declared section order in the result.
   const sections = template.sections.map((s) => resolved.get(s.id)!);
+  // Nexgen reports tick the forms the last report of the same part printed (fnForms.ts).
+  if (template.format === "fn") {
+    const { fnPreselectForms } = await import("../fuelNozzle/fnForms");
+    await fnPreselectForms(jobRoot, metadata, template.reportType, sections).catch(() => undefined);
+  }
 
   const measurements = await readJobMeasurements(files);
   const fsAvailable = /calpine/i.test(`${path.basename(jobRoot)} ${metadata.customer}`) || files.some(isFs);
